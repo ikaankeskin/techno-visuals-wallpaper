@@ -18,6 +18,7 @@ class TechnoVisuals {
     this.rain = [];
     this.style = TechnoStyle.preset("warehouse");
     this.use3d = false;
+    this.showHud = true;
     this.view = null;
     this.drawnOn = false;
     this.drawnSource = null;
@@ -28,23 +29,13 @@ class TechnoVisuals {
     this.drawnRev = 0;
     this.bandsOn = false;
     this.hearingPhase = 0;
-    this.layers = {
-      back: this._makeLayer(),
-      low: this._makeLayer(),
-      mid: this._makeLayer(),
-      high: this._makeLayer(),
-      hud: this._makeLayer(),
-    };
+    this.hud = document.createElement("canvas");
+    this.hudCtx = this.hud.getContext("2d", { alpha: true });
     this.resize();
   }
 
   attachView(view) {
     this.view = view;
-  }
-
-  _makeLayer() {
-    const canvas = document.createElement("canvas");
-    return { canvas: canvas, ctx: canvas.getContext("2d", { alpha: true }) };
   }
 
   setStyle(style) {
@@ -53,11 +44,11 @@ class TechnoVisuals {
     document.body.style.background = "rgb(" + bg[0] + "," + bg[1] + "," + bg[2] + ")";
   }
 
-  resize() {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  resize(scale = window.devicePixelRatio || 1, pixels) {
+    const dpr = pixels ? scale : Math.min(scale, 2);
     this.dpr = dpr;
-    this.canvas.width = Math.floor(window.innerWidth * dpr);
-    this.canvas.height = Math.floor(window.innerHeight * dpr);
+    this.canvas.width = pixels?.width || Math.floor(window.innerWidth * dpr);
+    this.canvas.height = pixels?.height || Math.floor(window.innerHeight * dpr);
     this.canvas.style.width = window.innerWidth + "px";
     this.canvas.style.height = window.innerHeight + "px";
     const bg = this.style.bg;
@@ -65,30 +56,7 @@ class TechnoVisuals {
     this.ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
     this.specCtx.fillStyle = "rgb(" + bg[0] + "," + bg[1] + "," + bg[2] + ")";
     this.specCtx.fillRect(0, 0, this.spec.width, this.spec.height);
-    this._fitLayers();
-    if (this.view) this.view.resize();
-  }
-
-  _fitLayers() {
-    const w = this.canvas.width;
-    const h = this.canvas.height;
-    const names = ["back", "low", "mid", "high", "hud"];
-    for (let i = 0; i < names.length; i++) {
-      const layer = this.layers[names[i]];
-      if (layer.canvas.width !== w || layer.canvas.height !== h) {
-        layer.canvas.width = w;
-        layer.canvas.height = h;
-      }
-    }
-  }
-
-  _fadeLayer(layer) {
-    const ctx = layer.ctx;
-    ctx.globalAlpha = 1;
-    ctx.globalCompositeOperation = "destination-out";
-    ctx.fillStyle = "rgba(0, 0, 0, " + this.style.trail + ")";
-    ctx.fillRect(0, 0, layer.canvas.width, layer.canvas.height);
-    ctx.globalCompositeOperation = "source-over";
+    if (this.view) this.view.resize(dpr, pixels);
   }
 
   frame(audio, dt) {
@@ -96,7 +64,7 @@ class TechnoVisuals {
     const w = this.canvas.width;
     const h = this.canvas.height;
     const dpr = this.dpr;
-    const specH = Math.round(72 * dpr);
+    const specH = this.showHud ? Math.round(72 * dpr) : 0;
     const cx = w * 0.5;
     const cy = (h - specH) * 0.46;
     const baseR = Math.min(w, h - specH) * 0.22;
@@ -131,8 +99,10 @@ class TechnoVisuals {
       this._drawHigh(ctx, audio, cx, cy, baseR, dt, dpr);
     }
     this._drawDrawn(ctx, audio, cx, cy, baseR);
-    this._drawSpectrogram(ctx, audio, w, h, specH, dpr);
-    this._drawMeters(ctx, audio, w, h, specH, dpr);
+    if (this.showHud) {
+      this._drawSpectrogram(ctx, audio, w, h, specH, dpr);
+      this._drawMeters(ctx, audio, w, h, specH, dpr);
+    }
   }
 
   // One glyph per slice of 20 Hz–20 kHz. Low slices sit inward, high slices outward.
@@ -368,15 +338,20 @@ class TechnoVisuals {
   // rebuilt as volumes, and only the meters stay as a screen overlay.
   _frame3d(audio, dt, w, h, dpr, specH) {
     this._advanceMotion(audio, dt);
-    this._fitLayers();
-    const hud = this.layers.hud.ctx;
-    hud.setTransform(1, 0, 0, 1, 0, 0);
-    hud.globalAlpha = 1;
-    hud.globalCompositeOperation = "source-over";
-    hud.clearRect(0, 0, w, h);
-    this._drawSpectrogram(hud, audio, w, h, specH, dpr);
-    this._drawMeters(hud, audio, w, h, specH, dpr);
-    this.view.drawScene(audio, this, this.layers.hud.canvas, dt);
+    if (this.showHud) {
+      if (this.hud.width !== w || this.hud.height !== h) {
+        this.hud.width = w;
+        this.hud.height = h;
+      }
+      const hud = this.hudCtx;
+      hud.setTransform(1, 0, 0, 1, 0, 0);
+      hud.globalAlpha = 1;
+      hud.globalCompositeOperation = "source-over";
+      hud.clearRect(0, 0, w, h);
+      this._drawSpectrogram(hud, audio, w, h, specH, dpr);
+      this._drawMeters(hud, audio, w, h, specH, dpr);
+    }
+    this.view.drawScene(audio, this, this.showHud ? this.hud : null, dt);
   }
 
   _advanceMotion(audio, dt) {

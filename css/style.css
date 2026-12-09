@@ -196,6 +196,10 @@ button:focus-visible {
   border-color: rgba(125, 226, 234, 0.9);
 }
 
+#wallpaper-apply-row[hidden] {
+  display: none;
+}
+
 .presets {
   display: flex;
   flex-wrap: wrap;

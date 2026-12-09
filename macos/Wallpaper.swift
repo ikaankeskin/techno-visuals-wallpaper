@@ -2,9 +2,15 @@ import AppKit
 import AVFoundation
 import CoreGraphics
 import QuartzCore
+import ServiceManagement
 import WebKit
 
-final class DesktopView: NSView {
+private func wallpaperJSON(_ value: Any) -> String? {
+    guard let bytes = try? JSONSerialization.data(withJSONObject: value, options: [.fragmentsAllowed, .withoutEscapingSlashes]) else { return nil }
+    return String(data: bytes, encoding: .utf8)
+}
+
+final class DesktopView: NSView, WKNavigationDelegate {
     let scene: WireScene
     var signal: SceneSignal?
     var sceneAppearance: DesktopAppearance?
@@ -12,30 +18,191 @@ final class DesktopView: NSView {
     var shape = "ring"
     var time = 0.0
 
+    private let preview = NSView()
+    private var renderer: WKWebView?
+    private var wallpaper: [String: Any]?
+    private var ready = false
+    private var live = false
+    private var painting = false
+    private var generation = 0
+    private var completion: ((Bool) -> Void)?
+    var renderStatus: String {
+        if live {
+            let pixels = backingPixels
+            return "Live · \(pixels["width"] ?? 0) × \(pixels["height"] ?? 0) px"
+        }
+        return wallpaper == nil ? "Wireframe · Apply a Studio scene" : renderer == nil ? "Still preview · Live renderer unavailable" : "Loading Studio scene…"
+    }
+
     init(frame: NSRect, frames: FrameShapes) {
         scene = WireScene(frames: frames)
         super.init(frame: frame)
+        preview.frame = bounds
+        preview.autoresizingMask = [.width, .height]
+        preview.wantsLayer = true
+        preview.layer?.contentsGravity = .resizeAspectFill
+        preview.layer?.backgroundColor = NSColor.black.cgColor
+        preview.layer?.masksToBounds = true
+        preview.isHidden = true
+        addSubview(preview)
     }
 
     required init?(coder: NSCoder) { nil }
     override var isOpaque: Bool { true }
 
+    func applyWallpaper(_ snapshot: [String: Any], completion: ((Bool) -> Void)? = nil) {
+        self.completion?(false)
+        self.completion = completion
+        wallpaper = snapshot
+        generation += 1
+        let requested = generation
+        live = false
+        painting = false
+        preview.layer?.contents = nil
+        if let encoded = snapshot["preview"] as? String,
+           let data = Data(base64Encoded: String(encoded.dropFirst("data:image/jpeg;base64,".count))),
+           let rep = NSBitmapImageRep(data: data) {
+            preview.layer?.contents = rep.cgImage
+        }
+        preview.isHidden = false
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
+            guard let self, requested == self.generation, !self.live, self.renderer != nil else { return }
+            self.rendererFailed("Timed out waiting for the first wallpaper frame.")
+        }
+
+        if renderer == nil {
+            guard let page = Bundle.main.url(forResource: "wallpaper", withExtension: "html", subdirectory: "Studio") else {
+                rendererFailed("The bundled wallpaper page is missing.")
+                return
+            }
+            let configuration = WKWebViewConfiguration()
+            configuration.websiteDataStore = .nonPersistent()
+            let web = WKWebView(frame: bounds, configuration: configuration)
+            web.autoresizingMask = [.width, .height]
+            web.navigationDelegate = self
+            renderer = web
+            addSubview(web, positioned: .below, relativeTo: preview)
+            web.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent())
+        } else if ready {
+            configureRenderer()
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard webView === renderer else { return }
+        ready = true
+        configureRenderer()
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        guard webView === renderer else { return }
+        rendererFailed(error.localizedDescription)
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        self.webView(webView, didFail: navigation, withError: error)
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        guard webView === renderer else { return }
+        rendererFailed("The wallpaper WebKit process stopped.")
+    }
+
+    private var pixelScale: Double { Double(window?.backingScaleFactor ?? 1) }
+    private var backingPixels: [String: Int] {
+        let size = convertToBacking(bounds).size
+        return ["width": max(1, Int(size.width.rounded())), "height": max(1, Int(size.height.rounded()))]
+    }
+
+    private func configureRenderer() {
+        guard let renderer, let wallpaper else { return }
+        let requested = generation
+        renderer.callAsyncJavaScript("return await window.technoConfigureWallpaper(scene, scale, pixels);",
+                                     arguments: ["scene": wallpaper, "scale": pixelScale, "pixels": backingPixels],
+                                     in: nil, in: .page) { [weak self] result in
+            guard let self, requested == self.generation, self.renderer != nil else { return }
+            switch result {
+            case .success(let value):
+                guard let frame = value as? [String: Any], let width = frame["width"] as? Int, width > 1,
+                      let height = frame["height"] as? Int, height > 1 else {
+                    self.rendererFailed("The wallpaper did not draw a frame.")
+                    return
+                }
+                guard frame["view"] as? String == wallpaper["view"] as? String else {
+                    self.rendererFailed("The requested wallpaper view is unavailable.")
+                    return
+                }
+                self.live = true
+                self.preview.isHidden = true
+                self.finishApply(true)
+            case .failure(let error):
+                self.rendererFailed(error.localizedDescription)
+            }
+        }
+    }
+
+    private func rendererFailed(_ reason: String) {
+        NSLog("Techno Visuals wallpaper: %@", reason)
+        generation += 1
+        renderer?.removeFromSuperview()
+        renderer = nil
+        ready = false
+        live = false
+        painting = false
+        preview.isHidden = false
+        finishApply(false)
+    }
+
+    private func finishApply(_ success: Bool) {
+        let reply = completion
+        completion = nil
+        reply?(success)
+    }
+
+    func feedWallpaper(_ json: String) {
+        guard live, let renderer, !painting else { return }
+        let requested = generation
+        painting = true
+        let pixels = backingPixels
+        let size = "{width:\(pixels["width"] ?? 1),height:\(pixels["height"] ?? 1)}"
+        renderer.evaluateJavaScript("window.technoRenderWallpaper(" + json + "," + String(pixelScale) + "," + size + ")") { [weak self] _, error in
+            guard let self, requested == self.generation else { return }
+            self.painting = false
+            if let error { self.rendererFailed(error.localizedDescription) }
+        }
+    }
+
+    func cancelApply() {
+        generation += 1
+        finishApply(false)
+        renderer?.stopLoading()
+        renderer?.removeFromSuperview()
+        renderer = nil
+    }
+
     override func draw(_ dirtyRect: NSRect) {
-        guard let context = NSGraphicsContext.current?.cgContext else { return }
+        guard wallpaper == nil, let context = NSGraphicsContext.current?.cgContext else { return }
         scene.paint(bounds, in: context, time: time, form: shape, signal: signal, appearance: sceneAppearance, beat: beat)
     }
 }
 
-final class WallpaperApp: NSObject, NSApplicationDelegate, WKUIDelegate, NSMenuDelegate, NSMenuItemValidation {
+final class WallpaperApp: NSObject, NSApplicationDelegate, WKUIDelegate, WKScriptMessageHandler, NSMenuDelegate, NSMenuItemValidation {
     private lazy var frames = FrameShapes(bundle: .main)
     private let start = CACurrentMediaTime()
     private var status: NSStatusItem!
     private var toggle: NSMenuItem!
     private var micToggle: NSMenuItem!
     private var micStatus: NSMenuItem!
+    private var rendererStatus: NSMenuItem!
+    private var loginToggle: NSMenuItem!
+    private let loginItem = SMAppService.mainApp
     private let microphone = WallpaperMicrophone()
-    private var micRequested = false
+    private var micRequested = UserDefaults.standard.bool(forKey: "listenToMicrophone") {
+        didSet { UserDefaults.standard.set(micRequested, forKey: "listenToMicrophone") }
+    }
     private var micPermissionPending = false
+    private var microphoneError: String?
     private var lastMicStatus = 0.0
     private var desktop: [NSWindow] = []
     private var studioWindow: NSWindow?
@@ -55,8 +222,16 @@ final class WallpaperApp: NSObject, NSApplicationDelegate, WKUIDelegate, NSMenuD
     private var menuChoices: [NSMenuItem] = []
     private var revision = 0
     private var previousTime: Double?
+    private let sceneFile = WallpaperSceneFile(url: WallpaperSceneFile.defaultURL)
+    private var appliedWallpaper: [String: Any]?
+    private var renderInput: [String: Any]?
+    private var trackSampledAt = 0.0
+    private var microphoneSpectrumRevision = -1
+    private var microphoneSpectrum = ""
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        appliedWallpaper = sceneFile.load()
+        if let settings = appliedWallpaper?["settings"] as? [String: Any] { savedSettings = settings }
         if !selectedFrameIDs.contains(shape) { shape = "ring" }
         if savedSettings == nil { savedSettings = settingsModel?.initial(frame: shape) }
         if let stored = savedSettings?["appearance"] as? [String: Any] { appearance = DesktopAppearance(stored) }
@@ -69,6 +244,9 @@ final class WallpaperApp: NSObject, NSApplicationDelegate, WKUIDelegate, NSMenuD
         micStatus = menu.addItem(withTitle: "Microphone off", action: nil, keyEquivalent: "")
         micStatus.isEnabled = false
         micStatus.isHidden = true
+        rendererStatus = menu.addItem(withTitle: "Loading wallpaper…", action: nil, keyEquivalent: "")
+        rendererStatus.isEnabled = false
+        loginToggle = menu.addItem(withTitle: "Start at Login", action: #selector(toggleLoginItem), keyEquivalent: "")
         menu.addItem(withTitle: "Open Studio", action: #selector(openStudio), keyEquivalent: "")
         menu.addItem(withTitle: "Wallpaper Settings", action: nil, keyEquivalent: "").submenu = makeSettingsMenu()
         menu.addItem(.separator())
@@ -83,6 +261,8 @@ final class WallpaperApp: NSObject, NSApplicationDelegate, WKUIDelegate, NSMenuD
         let workspace = NSWorkspace.shared.notificationCenter
         workspace.addObserver(self, selector: #selector(sleeping), name: NSWorkspace.screensDidSleepNotification, object: nil)
         workspace.addObserver(self, selector: #selector(waking), name: NSWorkspace.screensDidWakeNotification, object: nil)
+        workspace.addObserver(self, selector: #selector(sleeping), name: NSWorkspace.willSleepNotification, object: nil)
+        workspace.addObserver(self, selector: #selector(systemWaking), name: NSWorkspace.didWakeNotification, object: nil)
         rebuildDesktop()
     }
 
@@ -145,6 +325,18 @@ final class WallpaperApp: NSObject, NSApplicationDelegate, WKUIDelegate, NSMenuD
         guard let choice = sender.representedObject as? [String: Any], let key = choice["key"] as? String,
               let current = savedSettings, let next = settingsModel?.edit(current, key: key, value: choice["value"] ?? NSNull()),
               let layout = (next["appearance"] as? [String: Any]).flatMap(DesktopAppearance.init) else { return }
+        if var scene = appliedWallpaper {
+            scene["settings"] = next
+            scene.removeValue(forKey: "activeStyle")
+            scene.removeValue(forKey: "preview")
+            do {
+                try sceneFile.save(scene)
+                appliedWallpaper = scene
+                for window in desktop { (window.contentView as? DesktopView)?.applyWallpaper(scene) }
+            } catch {
+                return
+            }
+        }
         revision += 1
         storeSettings(next)
         appearance = layout
@@ -184,8 +376,35 @@ final class WallpaperApp: NSObject, NSApplicationDelegate, WKUIDelegate, NSMenuD
         rebuildDesktop()
     }
 
+    @objc private func toggleLoginItem() {
+        do {
+            switch loginItem.status {
+            case .enabled:
+                try loginItem.unregister()
+            case .requiresApproval:
+                SMAppService.openSystemSettingsLoginItems()
+            default:
+                try loginItem.register()
+                if loginItem.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
+            }
+        } catch {
+            if loginItem.status == .requiresApproval {
+                SMAppService.openSystemSettingsLoginItems()
+            } else {
+                showAlert("Couldn’t change Start at Login", detail: error.localizedDescription)
+            }
+        }
+        refreshLoginMenu()
+    }
+
+    private func refreshLoginMenu() {
+        let state = loginItem.status
+        loginToggle.state = state == .enabled ? .on : .off
+        loginToggle.title = state == .requiresApproval ? "Allow Start at Login in System Settings…" : "Start at Login"
+    }
+
     @objc private func toggleMicrophone() {
-        if micRequested {
+        if micRequested, AVCaptureDevice.authorizationStatus(for: .audio) == .authorized {
             micRequested = false
             microphone.stop()
             refreshMicrophoneMenu()
@@ -196,6 +415,7 @@ final class WallpaperApp: NSObject, NSApplicationDelegate, WKUIDelegate, NSMenuD
         case .authorized:
             micRequested = true
             updateMicrophone()
+            if let microphoneError { showAlert("Couldn’t start the microphone", detail: microphoneError) }
         case .notDetermined:
             micPermissionPending = true
             refreshMicrophoneMenu()
@@ -214,11 +434,11 @@ final class WallpaperApp: NSObject, NSApplicationDelegate, WKUIDelegate, NSMenuD
     }
 
     private func showMicrophonePermission() {
-        showMicrophoneAlert("Microphone access is off",
+        showAlert("Microphone access is off",
             detail: "Enable Techno Visuals in System Settings → Privacy & Security → Microphone, then choose Use Microphone again.")
     }
 
-    private func showMicrophoneAlert(_ title: String, detail: String) {
+    private func showAlert(_ title: String, detail: String) {
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = detail
@@ -235,13 +455,13 @@ final class WallpaperApp: NSObject, NSApplicationDelegate, WKUIDelegate, NSMenuD
     }
 
     private func updateMicrophone() {
-        if micRequested, awake, playing, !desktop.isEmpty {
+        microphoneError = nil
+        if micRequested, awake, playing, !desktop.isEmpty, AVCaptureDevice.authorizationStatus(for: .audio) == .authorized {
             if !microphone.isRunning {
                 do {
                     try microphone.start()
                 } catch {
-                    micRequested = false
-                    showMicrophoneAlert("Couldn’t start the microphone", detail: error.localizedDescription)
+                    microphoneError = error.localizedDescription
                 }
             }
         } else {
@@ -251,8 +471,13 @@ final class WallpaperApp: NSObject, NSApplicationDelegate, WKUIDelegate, NSMenuD
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
+        refreshLoginMenu()
         refreshMicrophoneMenu()
         refreshSettingsMenu()
+        if menu === status.menu {
+            let states = desktop.compactMap { ($0.contentView as? DesktopView)?.renderStatus }
+            rendererStatus.title = states.isEmpty ? "Wallpaper paused" : Array(Set(states)).sorted().joined(separator: " / ")
+        }
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
@@ -260,8 +485,11 @@ final class WallpaperApp: NSObject, NSApplicationDelegate, WKUIDelegate, NSMenuD
     }
 
     private func refreshMicrophoneMenu() {
+        let authorised = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
         if micPermissionPending {
             micToggle.title = "Waiting for Microphone Permission"
+        } else if micRequested, !authorised {
+            micToggle.title = "Allow Microphone…"
         } else {
             micToggle.title = micRequested ? "Stop Microphone" : "Use Microphone"
         }
@@ -270,6 +498,10 @@ final class WallpaperApp: NSObject, NSApplicationDelegate, WKUIDelegate, NSMenuD
         if microphone.isRunning {
             let level = microphone.levels().decibels
             micStatus.title = level > -80 ? "Mic input · " + String(format: "%.0f dBFS", level) : "Mic input · waiting for sound"
+        } else if micRequested, !authorised {
+            micStatus.title = "Microphone permission needed"
+        } else if microphoneError != nil {
+            micStatus.title = "Microphone unavailable"
         } else {
             micStatus.title = "Microphone paused"
         }
@@ -285,8 +517,15 @@ final class WallpaperApp: NSObject, NSApplicationDelegate, WKUIDelegate, NSMenuD
         updateTimer()
     }
 
+    @objc private func systemWaking() {
+        if CGDisplayIsAsleep(CGMainDisplayID()) == 0 { waking() }
+    }
+
     @objc private func rebuildDesktop() {
-        for window in desktop { window.orderOut(nil) }
+        for window in desktop {
+            (window.contentView as? DesktopView)?.cancelApply()
+            window.orderOut(nil)
+        }
         desktop.removeAll()
         if playing {
             for screen in NSScreen.screens {
@@ -299,9 +538,11 @@ final class WallpaperApp: NSObject, NSApplicationDelegate, WKUIDelegate, NSMenuD
                 window.isExcludedFromWindowsMenu = true
                 window.isReleasedWhenClosed = false
                 window.hasShadow = false
-                window.contentView = DesktopView(frame: NSRect(origin: .zero, size: screen.frame.size), frames: frames)
+                let view = DesktopView(frame: NSRect(origin: .zero, size: screen.frame.size), frames: frames)
+                window.contentView = view
                 window.orderBack(nil)
                 desktop.append(window)
+                if let appliedWallpaper { view.applyWallpaper(appliedWallpaper) }
             }
         }
         updateTimer()
@@ -312,8 +553,8 @@ final class WallpaperApp: NSObject, NSApplicationDelegate, WKUIDelegate, NSMenuD
         timer?.invalidate()
         timer = nil
         guard awake, playing, !desktop.isEmpty else { return }
-        let next = Timer(timeInterval: 1.0 / 30.0, target: self, selector: #selector(tick), userInfo: nil, repeats: true)
-        next.tolerance = 0.005
+        let next = Timer(timeInterval: 1.0 / 60.0, target: self, selector: #selector(tick), userInfo: nil, repeats: true)
+        next.tolerance = 0.001
         RunLoop.main.add(next, forMode: .common)
         timer = next
         tick()
@@ -324,10 +565,12 @@ final class WallpaperApp: NSObject, NSApplicationDelegate, WKUIDelegate, NSMenuD
         let micInput = microphone.isRunning ? microphone.levels() : nil
         let elapsed = previousTime.map { time - $0 } ?? 0
         previousTime = time
-        if let studio, time - lastPoll >= 0.08, !polling {
+        let pollInterval = appliedWallpaper == nil ? 0.08 : 0.032
+        if let studio, (appliedWallpaper == nil || micInput == nil), time - lastPoll >= pollInterval, !polling {
             lastPoll = time
             polling = true
-            studio.evaluateJavaScript("window.technoDesktopState?.() ?? null") { [weak self] result, _ in
+            let sendAudio = appliedWallpaper != nil && micInput == nil
+            studio.evaluateJavaScript("window.technoDesktopState?.(" + String(sendAudio) + ") ?? null") { [weak self] result, _ in
                 guard let self else { return }
                 self.polling = false
                 guard let snapshot = result as? [String: Any] else { return }
@@ -335,20 +578,36 @@ final class WallpaperApp: NSObject, NSApplicationDelegate, WKUIDelegate, NSMenuD
                     self.pushSettingsToStudio()
                     return
                 }
-                if let layout = (snapshot["appearance"] as? [String: Any]).flatMap(DesktopAppearance.init) {
+                if self.appliedWallpaper == nil, let layout = (snapshot["appearance"] as? [String: Any]).flatMap(DesktopAppearance.init) {
                     self.appearance = layout
                     self.selectFrame(layout.selectedFrame)
                 }
-                if let saved = snapshot["saved"] as? [String: Any],
+                if self.appliedWallpaper == nil, let saved = snapshot["saved"] as? [String: Any],
                    PropertyListSerialization.propertyList(saved, isValidFor: .binary) {
                     self.storeSettings(saved)
                 }
-                self.beat = (snapshot["beat"] as? [String: Any]).flatMap(SceneBeat.init)
+                let trackBeat = snapshot["beat"] as? [String: Any]
+                self.beat = trackBeat.flatMap(SceneBeat.init)
+                if var packet = snapshot["renderInput"] as? [String: Any], let savedSettings = self.savedSettings {
+                    let transition = snapshot["transition"] as? [String: Any] ?? [:]
+                    packet["beat"] = trackBeat
+                    if let count = transition["count"] as? Int, count > 0, count != self.appliedWallpaper?["transitionCount"] as? Int {
+                        packet["style"] = self.settingsModel?.trackStyle(savedSettings, transition: transition)
+                    }
+                    packet["pulse"] = transition["pulse"]
+                    packet["section"] = transition["section"]
+                    self.renderInput = packet
+                    self.trackSampledAt = CACurrentMediaTime()
+                } else {
+                    self.renderInput = nil
+                }
                 self.signal = (snapshot["track"] as? [String: Any]).flatMap(SceneSignal.init)
             }
         }
 
-        let microphoneScene = savedSettings.flatMap { settingsModel?.step($0, levels: micInput, elapsed: elapsed) }
+        let microphoneScene = appliedWallpaper == nil
+            ? savedSettings.flatMap { settingsModel?.step($0, levels: micInput, elapsed: elapsed) }
+            : nil
         let activeSignal: SceneSignal?
         let activeAppearance: DesktopAppearance?
         let activeBeat: SceneBeat?
@@ -366,6 +625,26 @@ final class WallpaperApp: NSObject, NSApplicationDelegate, WKUIDelegate, NSMenuD
             activeAppearance = appearance
             activeBeat = beat
         }
+        var renderPacket: String?
+        if appliedWallpaper != nil {
+            if let levels = micInput {
+                if levels.spectrumRevision != microphoneSpectrumRevision {
+                    microphoneSpectrumRevision = levels.spectrumRevision
+                    microphoneSpectrum = Data(levels.spectrum).base64EncodedString()
+                }
+                renderPacket = wallpaperJSON(["micDb": microphoneSpectrum, "sampleRate": levels.sampleRate, "mic": true,
+                    "bands": [levels.bass, levels.mid, levels.high], "kick": levels.kick])
+            } else if var packet = renderInput, time - trackSampledAt < 0.35 {
+                packet["age"] = max(0, time - trackSampledAt)
+                renderPacket = wallpaperJSON(packet)
+            } else {
+                renderPacket = "null"
+            }
+            if micInput == nil {
+                microphoneSpectrumRevision = -1
+                microphoneSpectrum = ""
+            }
+        }
         for window in desktop {
             guard let view = window.contentView as? DesktopView else { continue }
             view.signal = activeSignal
@@ -373,7 +652,8 @@ final class WallpaperApp: NSObject, NSApplicationDelegate, WKUIDelegate, NSMenuD
             view.beat = activeBeat
             view.shape = shape
             view.time = time - start
-            view.needsDisplay = true
+            if appliedWallpaper == nil { view.needsDisplay = true }
+            if let renderPacket { view.feedWallpaper(renderPacket) }
         }
     }
 
@@ -381,6 +661,8 @@ final class WallpaperApp: NSObject, NSApplicationDelegate, WKUIDelegate, NSMenuD
         if studioWindow == nil {
             guard let page = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "Studio") else { return }
             let configuration = WKWebViewConfiguration()
+            configuration.userContentController.add(self, name: "wallpaperApply")
+            configuration.userContentController.addScriptMessageHandler(LocalFlux(page: page), contentWorld: .page, name: "localFlux")
             configuration.userContentController.addUserScript(WKUserScript(
                 source: """
                 window.technoNativeStudio = true;
@@ -404,6 +686,46 @@ final class WallpaperApp: NSObject, NSApplicationDelegate, WKUIDelegate, NSMenuD
         }
         studioWindow?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.name == "wallpaperApply", message.frameInfo.isMainFrame, message.webView === studio,
+              let snapshot = message.body as? [String: Any],
+              let settings = snapshot["settings"] as? [String: Any],
+              let layout = (settings["appearance"] as? [String: Any]).flatMap(DesktopAppearance.init),
+              PropertyListSerialization.propertyList(settings, isValidFor: .binary) else {
+            replyToStudio("failed")
+            return
+        }
+        do {
+            try sceneFile.save(snapshot)
+            appliedWallpaper = snapshot
+            storeSettings(settings)
+            appearance = layout
+            selectFrame(layout.selectedFrame)
+            refreshSettingsMenu()
+            settingsModel?.resetAnalysis()
+            guard !desktop.isEmpty else {
+                replyToStudio("paused")
+                return
+            }
+            let views = desktop.compactMap { $0.contentView as? DesktopView }
+            var remaining = views.count
+            var allLive = !views.isEmpty
+            for view in views {
+                view.applyWallpaper(snapshot) { [weak self] live in
+                    allLive = allLive && live
+                    remaining -= 1
+                    if remaining == 0 { self?.replyToStudio(allLive ? "live" : "preview") }
+                }
+            }
+        } catch {
+            replyToStudio("failed")
+        }
+    }
+
+    private func replyToStudio(_ result: String) {
+        studio?.evaluateJavaScript("window.technoWallpaperApplied?.(" + Self.jsonLiteral(result) + ")", completionHandler: nil)
     }
 
     func applicationWillTerminate(_ notification: Notification) {

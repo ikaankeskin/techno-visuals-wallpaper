@@ -30,6 +30,14 @@ final class WallpaperSettings {
         script.invokeMethod("edit", withArguments: [settings, key, value])?.toDictionary() as? [String: Any]
     }
 
+    func trackStyle(_ settings: [String: Any], transition: [String: Any]) -> [String: Any]? {
+        script.invokeMethod("trackStyle", withArguments: [settings, transition])?.toDictionary() as? [String: Any]
+    }
+
+    func resetAnalysis() {
+        script.invokeMethod("reset", withArguments: [])
+    }
+
     func step(_ settings: [String: Any], levels: MicrophoneLevels?, elapsed: Double) -> [String: Any]? {
         let input: Any = levels.map { [$0.bass, $0.mid, $0.high, $0.kick] } as Any? ?? NSNull()
         guard let result = script.invokeMethod("step", withArguments: [settings, input, elapsed]),

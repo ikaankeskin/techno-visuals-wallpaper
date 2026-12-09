@@ -3,6 +3,7 @@ const SPECTRUM_FLOOR_DB = -100;
 const SPECTRUM_UNITS_PER_DB = 255 / 70;
 const DISPLAY_KNEE = 200;
 const SPECTRUM_UNITS_PER_LOG_POWER = 10 * SPECTRUM_UNITS_PER_DB / Math.LN10;
+const MICROPHONE_ANALYSIS_GAIN = 8;
 class TechnoAudio {
   constructor() {
     this.context = null;
@@ -192,7 +193,7 @@ class TechnoAudio {
     }
     this.micStream = stream;
     this.micGain = this.context.createGain();
-    this.micGain.gain.value = 8;
+    this.micGain.gain.value = MICROPHONE_ANALYSIS_GAIN;
     this.micSource = this.context.createMediaStreamSource(stream);
     this.micSource.connect(this.micGain);
     this.micGain.connect(this.analyser);

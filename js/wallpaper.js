@@ -69,7 +69,7 @@ const TechnoWallpaper = (function () {
 
   function step(settings, levels, dt) {
     if (!levels) {
-      if (audio.listening) audio._resetDrop();
+      if (audio.listening) reset();
       audio.listening = false;
       return null;
     }
@@ -84,9 +84,20 @@ const TechnoWallpaper = (function () {
       : settings.baseStyle;
     return {
       appearance: appearance(settings, style),
+      style, changed: audio.phraseTick > 0, pulse: audio.dropPulse, section: audio.section,
       beat: { count: audio.beatCount, phase: audio.beatPhase, bpm: audio.bpm },
     };
   }
 
-  return { catalog, create, edit, step };
+  function trackStyle(settings, transition) {
+    return settings.mode !== "off" && transition?.count
+      ? TechnoStyle.phraseOf(settings.baseStyle, settings.mode, transition.phrase, transition.count, transition.variant)
+      : settings.baseStyle;
+  }
+
+  function reset() {
+    audio._resetDrop();
+  }
+
+  return { catalog, create, edit, step, trackStyle, reset };
 })();

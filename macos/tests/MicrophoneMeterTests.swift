@@ -33,6 +33,11 @@ enum MicrophoneMeterTests {
         precondition(bass.bass > bass.mid && bass.bass > bass.high)
         precondition(mid.mid > mid.bass && mid.mid > mid.high)
         precondition(high.high > high.bass && high.high > high.mid)
+        precondition(high.spectrum.count == 2048)
+        precondition(high.spectrumRevision == 24, "a new spectrum every 1024 samples")
+        let strongestHigh = high.spectrum.indices.max { high.spectrum[$0] < high.spectrum[$1] }!
+        precondition(abs(Double(strongestHigh) * rate / 4096 - 6800) < 12)
+        precondition(high.spectrum[strongestHigh] > 120, "the raw spectrum retains the peak")
         precondition((-25 ... -21).contains(bass.decibels), "right-channel-only input must be metered")
 
         let meter = MicrophoneMeter(sampleRate: rate, channels: 2)

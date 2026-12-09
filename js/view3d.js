@@ -57,11 +57,11 @@ class TechnoView {
     if (this.onZoom) this.onZoom(next);
   }
 
-  resize() {
+  resize(scale = window.devicePixelRatio || 1, pixels) {
     if (!this.gl) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const w = Math.floor(window.innerWidth * dpr);
-    const h = Math.floor(window.innerHeight * dpr);
+    const dpr = Math.min(scale, 2);
+    const w = pixels?.width || Math.floor(window.innerWidth * dpr);
+    const h = pixels?.height || Math.floor(window.innerHeight * dpr);
     if (this.canvas.width !== w || this.canvas.height !== h) {
       this.canvas.width = w;
       this.canvas.height = h;
@@ -569,6 +569,7 @@ class TechnoView {
   }
 
   _paintHud(source, pulse) {
+    if (!source && pulse <= 0.04) return;
     const gl = this.gl;
     this._quiet();
     gl.useProgram(this.hudProgram);
@@ -579,11 +580,13 @@ class TechnoView {
     gl.vertexAttribPointer(this.hudUvAt, 2, gl.FLOAT, false, 16, 8);
     gl.uniformMatrix4fv(this.hudMvp, false, this._hud);
     gl.uniform1i(this.hudTex, 0);
-    gl.uniform1f(this.hudUseTex, 1);
-    gl.bindTexture(gl.TEXTURE_2D, this.hudTexture);
-    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    if (source) {
+      gl.uniform1f(this.hudUseTex, 1);
+      gl.bindTexture(gl.TEXTURE_2D, this.hudTexture);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    }
     if (pulse > 0.04) {
       gl.uniform1f(this.hudUseTex, 0);
       gl.uniform4f(this.hudColor, 1, 1, 1, pulse * 0.28);

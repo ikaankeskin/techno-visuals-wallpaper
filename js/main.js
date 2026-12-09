@@ -343,6 +343,34 @@
     }
   });
 
+  const localFlux = window.webkit?.messageHandlers?.localFlux;
+  if (localFlux) {
+    const setup = document.getElementById("draw-ai-setup");
+    drawAi.disabled = true;
+    localFlux.postMessage({ action: "status" }).then(({ ready }) => {
+      drawAi.disabled = !ready;
+      setup.hidden = ready;
+      if (!ready) drawNote.textContent = "Set up FLUX once to download any missing model files (up to about 9 GB).";
+    }).catch(error => {
+      setup.hidden = false;
+      drawNote.textContent = error.message;
+    });
+    setup.addEventListener("click", async function () {
+      setup.disabled = true;
+      drawNote.textContent = "Finishing the one-time FLUX setup. Keep Techno Visuals open while it runs.";
+      try {
+        await localFlux.postMessage({ action: "setup" });
+        drawAi.disabled = false;
+        setup.hidden = true;
+        drawNote.textContent = "FLUX is ready. The saved model will be reused on future launches.";
+      } catch (error) {
+        drawNote.textContent = error.message;
+      } finally {
+        setup.disabled = false;
+      }
+    });
+  }
+
   orbitBtn.addEventListener("click", function () {
     if (!view.enabled) return;
     view.setAuto(!view.auto);
@@ -991,10 +1019,53 @@
       };
     }
 
-    window.technoDesktopState = function () {
+    const applyWallpaper = document.getElementById("wallpaper-apply");
+    const applyStatus = document.getElementById("wallpaper-apply-status");
+    document.getElementById("wallpaper-apply-row").hidden = false;
+    window.technoWallpaperApplied = function (result) {
+      applyWallpaper.disabled = false;
+      applyStatus.textContent = {
+        live: "Wallpaper live and saved.",
+        paused: "Wallpaper saved. Resume it from the waveform menu.",
+        preview: "Wallpaper saved. Live renderer did not start.",
+        failed: "Could not save the wallpaper.",
+      }[result] || "Could not apply the wallpaper.";
+    };
+
+    applyWallpaper.addEventListener("click", function () {
+      try {
+        const drawing = visuals.drawnOn && visuals.drawnSource ? visuals.drawnSource.toDataURL("image/png") : "";
+        const use3d = visuals.use3d && view.ok;
+        const canvas = use3d ? view.canvas : visuals.canvas;
+        const preview = document.createElement("canvas");
+        const height = use3d ? canvas.height : canvas.height - (visuals.showHud ? 72 * visuals.dpr : 0);
+        const ratio = Math.min(1, 3072 / Math.max(canvas.width, height));
+        preview.width = Math.max(1, Math.round(canvas.width * ratio));
+        preview.height = Math.max(1, Math.round(height * ratio));
+        if (height > 0 && canvas.width > 0) {
+          preview.getContext("2d").drawImage(canvas, 0, 0, canvas.width, height, 0, 0, preview.width, preview.height);
+        }
+        applyWallpaper.disabled = true;
+        applyStatus.textContent = "Applying…";
+        window.webkit.messageHandlers.wallpaperApply.postMessage({
+          settings: { baseStyle, mode: dropMode, appearance: { ...appearanceFor(baseStyle), yaw: view.yaw } },
+          view: use3d ? "3d" : visuals.bandsOn ? "bands" : "flat",
+          activeStyle: visuals.style,
+          transitionCount: audio.phraseTick,
+          preview: preview.toDataURL("image/jpeg", 0.86),
+          drawing,
+          drawingPhoto: visuals.drawnPhoto,
+          drawingSize: visuals.drawingSize,
+        });
+      } catch (error) {
+        window.technoWallpaperApplied("failed");
+      }
+    });
+
+    window.technoDesktopState = function (includeRenderInput = false) {
       const now = performance.now();
       const active = audio.playing || audio.listening;
-      if (active && now - last > 65) {
+      if (active && now - last > (includeRenderInput ? 32 : 65)) {
         // Keep file analysis running if WebKit pauses the hidden Studio canvas.
         audio.sample(Math.min(0.12, (now - last) / 1000));
         last = now;
@@ -1005,6 +1076,17 @@
         appearance: appearanceFor(active ? visuals.style : baseStyle),
         saved: { baseStyle, mode: dropMode, appearance: appearanceFor(baseStyle) },
         beat: active ? { count: audio.beatCount, phase: audio.beatPhase, bpm: audio.bpm } : null,
+        renderInput: active && includeRenderInput ? {
+          detail: audio.detail,
+          spectrum: audio.freqData ? btoa(String.fromCharCode(...audio.freqData)) : "",
+          sampleRate: audio.sampleRate,
+          kick: audio.kick,
+          click: audio.click,
+        } : null,
+        transition: active ? {
+          phrase: audio.phrase, count: audio.phraseTick, variant: audio.phraseVariant,
+          pulse: audio.dropPulse, section: audio.section,
+        } : null,
         track: active ? {
           bass: Math.max(audio.view.sub, audio.view.bass, audio.view.kickBody),
           mid: Math.max(audio.view.lowMid, audio.view.highMid),

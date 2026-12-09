@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import secrets
 import subprocess
+import sys
 import tempfile
 import threading
 from urllib.parse import urlsplit
@@ -82,7 +83,7 @@ class VisualizerHandler(SimpleHTTPRequestHandler):
             self._error(409, "FLUX is already drawing. Try again in a moment.")
             return
         try:
-            image = self._generate(prompt.strip())
+            image = generate_image(self.generator, self.model, prompt.strip())
         except subprocess.TimeoutExpired:
             self._error(504, "FLUX took too long to finish drawing.")
         except (OSError, ValueError) as error:
@@ -93,37 +94,72 @@ class VisualizerHandler(SimpleHTTPRequestHandler):
         finally:
             self.generation_lock.release()
 
-    def _generate(self, prompt):
-        with tempfile.TemporaryDirectory(prefix="techno-flux-") as temp:
-            output = Path(temp) / "drawing.png"
-            command = [
-                str(self.generator),
-                "--model", str(self.model), "--base-model", "flux2-klein-4b",
-                "--steps", "4", "--guidance", "1.0",
-                "--width", "768", "--height", "768",
-                "--seed", str(secrets.randbelow(2**31)),
-                "--output", str(output),
-                f"--prompt={prompt}",
-            ]
-            result = subprocess.run(
-                command, timeout=240, check=False,
-                env={**os.environ, "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"},
-            )
-            if result.returncode or not output.is_file():
-                raise ValueError(f"MFLUX exited with status {result.returncode}")
-            image = output.read_bytes()
-            if not image.startswith(PNG_SIGNATURE):
-                raise ValueError("MFLUX did not return a PNG")
-            return image
+
+def missing_weights(model):
+    required = ["mflux_model.json", "tokenizer/tokenizer.json", "tokenizer/tokenizer_config.json"]
+    for part in ("transformer", "text_encoder", "vae"):
+        index = f"{part}/model.safetensors.index.json"
+        try:
+            shards = set(json.loads((model / index).read_text())["weight_map"].values())
+            if not shards or any(not isinstance(name, str) or Path(name).name != name for name in shards):
+                raise ValueError("Invalid weight index")
+        except (OSError, ValueError, KeyError, AttributeError, TypeError):
+            required.append(index)
+        else:
+            required.extend(f"{part}/{name}" for name in sorted(shards))
+    return [name for name in required if not (model / name).is_file() or (model / name).stat().st_size == 0]
+
+
+def generate_image(generator, model, prompt):
+    if missing_weights(model):
+        raise ValueError("The model download is incomplete.")
+    with tempfile.TemporaryDirectory(prefix="techno-flux-") as temp:
+        output = Path(temp) / "drawing.png"
+        command = [
+            str(generator),
+            "--model", str(model), "--base-model", "flux2-klein-4b",
+            "--steps", "4", "--guidance", "1.0",
+            "--width", "768", "--height", "768",
+            "--seed", str(secrets.randbelow(2**31)),
+            "--output", str(output),
+            f"--prompt={prompt}",
+        ]
+        result = subprocess.run(
+            command, timeout=240, check=False,
+            env={**os.environ, "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"},
+        )
+        if result.returncode or not output.is_file():
+            raise ValueError(f"MFLUX exited with status {result.returncode}")
+        image = output.read_bytes()
+        if not image.startswith(PNG_SIGNATURE):
+            raise ValueError("MFLUX did not return a PNG")
+        return image
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--generator", type=Path, required=True)
+    parser.add_argument("--generator", type=Path)
     parser.add_argument("--model", type=Path, required=True)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check-model", action="store_true")
+    mode.add_argument("--draw", type=Path, metavar="OUTPUT")
     args = parser.parse_args()
-    if not args.generator.is_file() or not args.model.is_dir():
-        parser.error("The generator or model is missing. Run bash start-flux.sh --setup.")
+    missing = missing_weights(args.model)
+    if missing:
+        parser.error("Missing model files: " + ", ".join(missing))
+    if args.check_model:
+        return
+    if args.generator is None or not args.generator.is_file():
+        parser.error("The generator is missing. Run bash start-flux.sh --setup.")
+    if args.draw:
+        prompt = sys.stdin.read(2000).strip()
+        if not 0 < len(prompt) <= 750:
+            parser.error("A valid drawing prompt is required.")
+        try:
+            args.draw.write_bytes(generate_image(args.generator, args.model, prompt))
+        except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+            parser.exit(1, str(error) + "\n")
+        return
 
     handler = partial(
         VisualizerHandler, generator=args.generator.resolve(),

@@ -7,6 +7,9 @@ struct MicrophoneLevels {
     var high = 0.0
     var kick = 0.0
     var decibels = -100.0
+    var spectrum: [UInt8] = []
+    var spectrumRevision = 0
+    var sampleRate = 48_000.0
 }
 
 private struct BandFilter {
@@ -64,10 +67,88 @@ private struct ChannelBands {
     }
 }
 
-/// Processes the input tap's PCM and publishes levels only. Audio samples are never retained.
+// Overlapping windows publish half-decibel steps from -100 dBFS. The JS
+// analyser receives the full dynamic range before any display compression.
+private struct MicrophoneSpectrum {
+    static let size = 4096
+    private static let hop = size / 4
+    private static let order = (0..<size).map { index in
+        var value = index
+        var reverse = 0
+        for _ in 0..<12 {
+            reverse = (reverse << 1) | (value & 1)
+            value >>= 1
+        }
+        return reverse
+    }
+    private static let window = (0..<size).map { index in
+        let angle = 2 * Double.pi * Double(index) / Double(size)
+        return 0.42 - 0.5 * cos(angle) + 0.08 * cos(2 * angle)
+    }
+    private static let twiddle = (0..<(size / 2)).map {
+        let angle = -2 * Double.pi * Double($0) / Double(size)
+        return (cos(angle), sin(angle))
+    }
+    private var real = [Double](repeating: 0, count: size)
+    private var imaginary = [Double](repeating: 0, count: size)
+    private var samples = [Float](repeating: 0, count: size)
+    private var cursor = 0
+    private var pending = 0
+    private(set) var bins: [UInt8] = []
+    private(set) var revision = 0
+
+    mutating func append(_ samples: UnsafePointer<Float>, count: Int, stride: Int) {
+        for i in 0..<count {
+            self.samples[cursor] = samples[i * stride]
+            cursor = (cursor + 1) & (Self.size - 1)
+            pending += 1
+            if pending == Self.hop {
+                transform()
+                pending = 0
+                revision += 1
+            }
+        }
+    }
+
+    private mutating func transform() {
+        let n = Self.size
+        for i in 0..<n {
+            let slot = Self.order[i]
+            real[slot] = Double(samples[(cursor + i) & (n - 1)]) * Self.window[i]
+            imaginary[slot] = 0
+        }
+        var width = 2
+        while width <= n {
+            let half = width / 2
+            let step = n / width
+            for start in stride(from: 0, to: n, by: width) {
+                for j in 0..<half {
+                    let (cosine, sine) = Self.twiddle[j * step]
+                    let low = start + j
+                    let high = low + half
+                    let r = cosine * real[high] - sine * imaginary[high]
+                    let i = sine * real[high] + cosine * imaginary[high]
+                    real[high] = real[low] - r
+                    imaginary[high] = imaginary[low] - i
+                    real[low] += r
+                    imaginary[low] += i
+                }
+            }
+            width *= 2
+        }
+        bins = (0..<(n / 2)).map { bin in
+            let amplitude = hypot(real[bin], imaginary[bin]) / Double(n)
+            let db = 20 * log10(max(1e-5, amplitude))
+            return UInt8(min(255, max(0, ((db + 100) * 2).rounded())))
+        }
+    }
+}
+
+/// Publishes band levels and spectrum only. PCM is held only in the short analysis window.
 final class MicrophoneMeter {
     private let sampleRate: Double
     private var filters: [ChannelBands]
+    private var spectrum = MicrophoneSpectrum()
     private var envelope = MicrophoneLevels()
     private var bassBaseline = 0.0
     private let lock = NSLock()
@@ -83,12 +164,18 @@ final class MicrophoneMeter {
         let count = Int(buffer.frameLength)
         let stride = buffer.stride
         var energy = SIMD4<Double>(repeating: 0)
+        var dominantChannel = 0
         for c in 0..<min(filters.count, Int(buffer.format.channelCount)) {
             let power = filters[c].powers(channels[c], count: count, stride: stride)
+            if power.w > energy.w { dominantChannel = c }
             energy = SIMD4(max(energy.x, power.x), max(energy.y, power.y),
                            max(energy.z, power.z), max(energy.w, power.w))
         }
 
+        spectrum.append(channels[dominantChannel], count: count, stride: stride)
+        envelope.spectrum = spectrum.bins
+        envelope.spectrumRevision = spectrum.revision
+        envelope.sampleRate = sampleRate
         let interval = Double(count) / sampleRate
         let bass = visualLevel(energy.x, floor: -59)
         let mid = visualLevel(energy.y, floor: -56)

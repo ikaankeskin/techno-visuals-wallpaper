@@ -8,7 +8,9 @@ Run `bash macos/build.sh` with Xcode installed to build the local desktop app an
 
 Open **Techno Visuals.app** for an ambient animated desktop. The waveform menu-bar item has **Pause Wallpaper**, **Wallpaper Settings**, and **Open Studio**. Choose **Use Microphone** from the waveform menu to listen directly from the wallpaper, even with Studio closed. **Mic input** shows the measured input level. To drive the desktop from a local track, stop the desktop microphone, open Studio, and play the track. The desktop uses the ambient animation when no source is active. The native microphone pauses when the wallpaper is paused or the display sleeps, and stops when the app quits.
 
-Use **Wallpaper Settings** in the waveform menu to pick a template, choose any of the three shapes, set sensitivity, zoom, orbit, morph and transitions. The native microphone runs the same transition detector while Studio is closed. **Open Studio** also exposes prompt styles and continuous controls. Changes sync between both menus and persist across app restarts.
+Keep **Techno Visuals.app** in Applications and enable **Start at Login** from its waveform menu. Use **Use Microphone** once and grant access if macOS asks. The app remembers that choice and resumes the microphone on launch or wake while permission is granted. Choose **Stop Microphone** to switch it off across launches.
+
+In **Open Studio**, set up the view and choose **Apply to Wallpaper**. The wallpaper uses the same Flat, Bands, or 3D renderer at the display’s Retina scale and saves your current colours, sensitivity, camera, morph and visible drawing across app restarts. **Wallpaper live and saved** confirms that the desktop has rendered its first frame. If the renderer fails to start, the wallpaper keeps a still of the scene you applied. The waveform menu also offers **Wallpaper Settings** for direct changes to the saved desktop scene. The wallpaper’s microphone and transition detection work with Studio closed.
 
 Install **Techno Visuals.saver** for your user account. On macOS Tahoe, select it in **System Settings → Wallpaper → Screen Saver → Custom → Other**. It animates independently of the app and cycles through the same six wireframes without audio input.
 
@@ -34,7 +36,13 @@ Install **Techno Visuals.saver** for your user account. On macOS Tahoe, select i
 
 MP3, WAV, FLAC, OGG, and M4A work in current Chrome, Firefox, and Safari.
 
+## Snapchat prototype
+
+[Techno Visuals Filter](https://github.com/ikaankeskin/techno-visuals-filter) adapts the Studio audio detector into a face-tracked Snapchat halo.
+
 ## FLUX Draw on Mac
+
+In the macOS app, choose **Open Studio → Set up FLUX** if the setup button is shown. It installs missing runtime dependencies and resumes missing model files in the fixed model directory. Once it finishes, **FLUX Draw** runs offline from the app, with no Terminal server to start. The weights remain in `~/Models/FLUX.2-klein-4B-MLX/8bit` across launches and app upgrades.
 
 From this project folder, run `bash start-flux.sh --setup` in Terminal. This uses uv to install MFLUX 0.24.0 and downloads the 8-bit FLUX.2 Klein 4B weights (about 8.6 GB) into `~/Models/FLUX.2-klein-4B-MLX/8bit`. The command starts the server at [127.0.0.1:8766](http://127.0.0.1:8766/). Open it in your browser, enter a subject and use **FLUX Draw**. Try “a twisted chrome turbine with a sharp rim light”.
 

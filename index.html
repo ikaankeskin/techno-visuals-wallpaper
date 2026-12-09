@@ -90,6 +90,10 @@
         <button id="view-bands" type="button" aria-pressed="false">Bands</button>
       </div>
       <p id="view-note" class="style-note">Flat</p>
+      <div id="wallpaper-apply-row" class="presets" hidden>
+        <button id="wallpaper-apply" type="button">Apply to Wallpaper</button>
+        <p id="wallpaper-apply-status" class="style-note" role="status"></p>
+      </div>
       <p class="style-hint">Bands draws the flat picture from 16 slices of 20 Hz to 20 kHz. A clap lights the stars. A whistle draws thin waves.</p>
       <label class="sense-row">
         <span>Zoom</span>
@@ -102,6 +106,7 @@
         <div class="presets draw-actions">
           <button id="draw-go" type="submit">Draw</button>
           <button id="draw-ai" type="button" title="Generate with the local FLUX model.">FLUX Draw</button>
+          <button id="draw-ai-setup" type="button" hidden>Set up FLUX</button>
           <button id="draw-mode" type="button" aria-pressed="false" disabled>Show drawing</button>
         </div>
       </form>

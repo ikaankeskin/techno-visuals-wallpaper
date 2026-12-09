@@ -1,4 +1,4 @@
-// FLUX runs in the native local server. The browser only styles its PNG.
+// Both the Mac app and localhost server draw from the same saved checkpoint.
 const TechnoDraw = (function () {
   function shapePrompt(text) {
     const subject = text.trim() || "a small sculpture made from twisted brushed steel";
@@ -59,6 +59,13 @@ const TechnoDraw = (function () {
   }
 
   async function generate(text, onStatus) {
+    const native = window.webkit?.messageHandlers?.localFlux;
+    if (native) {
+      onStatus("FLUX is drawing from the saved model on this Mac.");
+      const { png } = await native.postMessage({ action: "draw", prompt: shapePrompt(text) });
+      const bytes = Uint8Array.from(atob(png), byte => byte.charCodeAt(0));
+      return styleImage(new Blob([bytes], { type: "image/png" }));
+    }
     if (location.port !== "8766" || !["localhost", "127.0.0.1"].includes(location.hostname)) {
       throw new Error("Start the local FLUX server with bash start-flux.sh --setup, then open http://127.0.0.1:8766/.");
     }
@@ -82,7 +89,11 @@ const TechnoDraw = (function () {
       throw new Error("FLUX did not return a PNG. Check the local server terminal.");
     }
 
-    const image = await createImageBitmap(await response.blob());
+    return styleImage(await response.blob());
+  }
+
+  async function styleImage(blob) {
+    const image = await createImageBitmap(blob);
     try {
       return cutout(image);
     } finally {

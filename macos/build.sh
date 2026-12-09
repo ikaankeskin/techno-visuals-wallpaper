@@ -17,7 +17,8 @@ app="$destination/Techno Visuals.app"
 saver="$destination/Techno Visuals.saver"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/Studio" "$saver/Contents/MacOS" "$saver/Contents/Resources/Studio/js"
 
-cp "$project/index.html" "$app/Contents/Resources/Studio/"
+cp "$project/index.html" "$project/wallpaper.html" "$app/Contents/Resources/Studio/"
+cp "$project/flux_server.py" "$project/start-flux.sh" "$app/Contents/Resources/Studio/"
 cp -R "$project/js" "$project/css" "$app/Contents/Resources/Studio/"
 cp "$project/js/view3d.js" "$saver/Contents/Resources/Studio/js/"
 cp "$source_dir/App-Info.plist" "$app/Contents/Info.plist"
@@ -25,7 +26,7 @@ cp "$source_dir/Saver-Info.plist" "$saver/Contents/Info.plist"
 
 flags=(-sdk "$sdk" -target "$target" -module-cache-path "$intermediate/modules" -O)
 "$swift" "${flags[@]}" -parse-as-library -module-name TechnoVisualsApp \
-  "$source_dir/Scene.swift" "$source_dir/Microphone.swift" "$source_dir/WallpaperSettings.swift" "$source_dir/Wallpaper.swift" \
+  "$source_dir/Scene.swift" "$source_dir/Microphone.swift" "$source_dir/WallpaperSettings.swift" "$source_dir/WallpaperScene.swift" "$source_dir/LocalFlux.swift" "$source_dir/Wallpaper.swift" \
   -o "$app/Contents/MacOS/TechnoVisuals"
 
 "$swift" "${flags[@]}" -parse-as-library -whole-module-optimization -emit-object \
