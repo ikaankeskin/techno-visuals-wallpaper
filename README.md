@@ -1,0 +1,60 @@
+# Techno frequency visualizer
+
+Open `index.html` in a browser, drop in a techno track, and press play. The canvas is drawn from the track’s live spectrum. Nothing is uploaded.
+
+## Apple Silicon desktop and screen saver
+
+Run `bash macos/build.sh` with Xcode installed to build the local desktop app and screen saver. The output goes to `build-macos`.
+
+Open **Techno Visuals.app** for an ambient animated desktop. The waveform menu-bar item has **Pause Wallpaper**, **Wallpaper Frame**, and **Open Studio**. Choose **Use Microphone** from the waveform menu to listen directly from the wallpaper, even with Studio closed. **Mic input** shows the measured input level. To drive the desktop from a local track, stop the desktop microphone, open Studio, and play the track. The desktop uses the ambient animation when no source is active. The native microphone pauses when the wallpaper is paused or the display sleeps, and stops when the app quits.
+
+Open **Studio** from the waveform menu to edit the wallpaper live. Templates, prompt styles, shape knobs, transition modes, sensitivity, and the 3D controls for zoom, orbit and morph apply to its native wireframes. Appearance stays in sync when playback is stopped and when the wallpaper uses its own microphone. The app remembers your choices on restart.
+
+Install **Techno Visuals.saver** for your user account. On macOS Tahoe, select it in **System Settings → Wallpaper → Screen Saver → Custom → Other**. It animates independently of the app and cycles through the same six wireframes without audio input.
+
+## Controls
+
+- Drop an audio file anywhere on the page, or use **Choose a track**.
+- **Play** / **Pause**, or the space bar.
+- Drag the timeline, or type a time such as `1:30` or `90.5` and press Enter, to jump to that moment.
+- Left and right arrow keys move by one second while the timeline is focused. Hold Shift for ten seconds.
+- **Open** loads a different file after one is already playing.
+- **Microphone** listens to the room instead of the file. The button changes to **Stop mic**, and a meter under it says “Hearing you” when sound arrives. It is not played through the speakers, so silence from the speakers does not mean the mic is off. Press **Play** to go back to the track. Opening the page from disk can block it; serve the folder with `python3 -m http.server` and use the localhost address if the browser refuses.
+- **Learn room noise** appears below the microphone meter. Pause the music, then press it and let the room sound run for three seconds. The 16 bars show the learned noise levels from bass to treble. Hover for frequency ranges. Filtering applies to the microphone-driven visuals and beat detection. The microphone meter and recorded audio still use the original input. **Relearn** takes another sample, **Cancel** keeps the previous profile, and **Clear** removes it. Stopping the mic clears the profile.
+- Type a prompt, such as `gold rings, violet rain, a slow flower`, and press **Apply**. In Chrome, the built-in on-device model turns that sentence into a template: hues, the three shapes, trails, and motion. The first use can download the model; after that it stays on this machine and nothing is sent away. The page has to be opened from localhost or https, not from a file on disk. Other browsers, and Chrome when the model cannot answer, read the words they recognise: colours, and shapes such as flower, ring, spiro, pendulum, rain, and sunflower. A prompt turns **Transitions** off so the colours you asked for stay. A template name, such as Warehouse, still applies that template directly.
+- Template buttons set a whole look: Warehouse, Acid, Hypnotic, Industrial, Neon, and Minimal.
+- **Transitions** listens for sustained changes in bass and upper frequencies during file playback and microphone input. **Colour + shapes** changes the palette and forms in Flat and 3D, and changes the palette and layout in Bands. A bass return is magenta, a bass cut is amber, a brighter top end is green, a filtered top end is violet, and a breakdown is blue. **Colour only** keeps your forms, **RGB** cycles red, green and blue, and **Off** keeps the selected style. The status line shows the last detected change and its running count. Loud frequencies keep their full decibel range in detection, and the display compresses the upper range so it can still move on loud tracks. Consecutive changes of the same kind alternate the colour accent and, in **Colour + shapes**, the forms. Turning a shape knob switches to **Colour only** so the shape you select stays in place.
+- **Sensitivity** has a slider for Low, Mid, and High, from 0.32× to 7.2×. 1.0× is the analysed level. These controls adjust the picture independently of kick, click, tempo, and phrase detection. Slide a channel up when that part of the track is quiet and you want it to drive the picture harder. Slide it down to hold a loud channel back. Low covers sub, kick, and bass. Mid covers 250 Hz–2.5 kHz. High covers the beater click, presence, and everything up to the top of the recording.
+- **Bands** replaces the flat picture with 16 shapes, one for each slice of the hearing range from 20 Hz to 20 kHz. Low notes sit toward the middle and higher notes sit further out. A clap lights the stars around 2–5 kHz. A whistle draws the thin waves around 1–2 kHz. **3D** leaves this mode and returns to the 3D view.
+- **3D** draws a hollow frame in the centre. Choose an ellipsoid, bevelled block, torus, flower, star, or 20-sided die. The nearest edges are brighter, and the back edges remain visible through the open centre. Thin ribbons, curves, and points respond to mids and highs around it. **Morph**, in Shapes, gently blends from one frame to the next every beat, or every 2, 4, 8, or 16 beats. Off keeps the Low shape. Each shape sits outside the one inside it, with a gap, and moves outward when that inner shape grows. Drag to orbit the camera. **Zoom**, from 0.45× to 3.2×, moves it closer or further: use the slider, the mouse wheel, or a trackpad scroll or pinch. 1.0× is the normal distance. **Orbit** turns it once every 16 beats at the detected tempo (128 until a kick pattern locks it). **3D** again returns to the flat picture. Meters and the spectrogram stay on the screen.
+- **Draw** creates a transparent geometric form in the current template colours. Try **torus**, **crystal**, **tunnel**, **sphere**, or **rosette**. It works offline in Flat, Bands, and 3D. **Draw size** defaults to 55% and the form expands slightly on kicks and bass. Use **FLUX Draw** for prompt-generated artwork on an Apple Silicon Mac.
+- **Shapes** opens knobs for the picture. Turn Low through ellipse, block, ring, flower, star, and die. Turn Mid through ribbon, polygon, orbit, spiro, and pendulum. Turn High through ticks, rain, shards, and sunflower. **Morph** is the 3D centre: Off, or a change every 1, 2, 4, 8, or 16 beats. Drag a knob up or down, or focus it and use the arrow keys. A style template moves the shape knobs to match.
+- **Record** saves the picture and the sound that is driving it, the microphone or the track, as one file on this machine. The picture is capped at 250 KB per second and the voice at 8 KB per second, about 15 MB per minute. A dark picture usually lands under that cap. Press **Stop and save** to download it. Nothing is uploaded.
+- **Hide** on a window closes that window and leaves its toggle, named Welcome, Transport, Timeline, or Studio. **Hide interface** clears every window and those toggles. Press **H** to bring the interface back. Escape does the same while it is hidden.
+
+MP3, WAV, FLAC, OGG, and M4A work in current Chrome, Firefox, and Safari.
+
+## FLUX Draw on Mac
+
+From this project folder, run `bash start-flux.sh --setup` in Terminal. This uses uv to install MFLUX 0.24.0 and downloads the 8-bit FLUX.2 Klein 4B weights (about 8.6 GB) into `~/Models/FLUX.2-klein-4B-MLX/8bit`. The command starts the server at [127.0.0.1:8766](http://127.0.0.1:8766/). Open it in your browser, enter a subject and use **FLUX Draw**. Try “a twisted chrome turbine with a sharp rim light”.
+
+For later sessions, run `bash start-flux.sh`. Each drawing loads the saved model from disk and runs in offline mode. The same weights work from other copies of this project. Use `TECHNO_MODEL_DIR` to point at another model folder that contains an `8bit` subdirectory.
+
+The browser uses the generated PNG as a cutout, keeps its metallic highlights, and blends in the template colours. Generation takes place on the Mac.
+
+## What the picture uses
+
+The corner meters stay on five broad bands. The drawing is driven by narrower bands, each with its own attack and release, so a hit and a held note do not look the same.
+
+| Layer | Bands | What you see |
+| --- | --- | --- |
+| Crown | The whole spectrum, from about 30 Hz to the top of the recording | A ring of rays around the figure. Each ray is scaled by the sensitivity of the channel it sits in. |
+| Low | Sub 16–45 Hz, kick body 40–100 Hz, bass 100–250 Hz | A slow heavy form, plus a filled flower drawn with Johan Gielis’s superformula and a second, smaller copy turning against it. A kick opens three coloured shockwaves. The kick’s beater (2–5 kHz) flashes a small cross. |
+| Mid | Low-mid 250–800 Hz, high-mid 800–2500 Hz | A harmonograph (two pendulums), a spirograph, and a rotating ribbon, polygon, or orbit. The two pendulum frequencies follow the two mid bands. |
+| High | Presence 5–8 kHz, air 8 kHz up to the top of the recording (about 22 kHz) | Fine ticks, rain, or shards, plus a sunflower spiral from Helmut Vogel’s phyllotaxis model. The golden angle shifts with the air band. |
+
+A shape is drawn only while the band that belongs to it is actually sounding, and it fades out with that band. Silence leaves the centre empty.
+
+When a band is full, or the sensitivity slider pushes it past full, the extra energy does not just clamp. It closes a new circle around that layer. Push it further and the circle completes, then a rose curve takes an extra turn and the spirograph and harmonograph run extra revolutions. A bright cap on a corner meter means that band is spilling.
+
+The strip along the bottom is a scrolling spectrogram, lows at the bottom. Playback and analysis share one audio graph, so the drawing stays locked to what you hear. The microphone uses that same analysis and is not played back through the speakers.

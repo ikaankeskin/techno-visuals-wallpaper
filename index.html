@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Techno frequency visualizer</title>
+    <link rel="stylesheet" href="css/style.css" />
+  </head>
+  <body>
+    <canvas id="stage"></canvas>
+    <canvas id="view3d" hidden></canvas>
+
+    <div id="overlay" class="overlay">
+      <div class="panel">
+        <button type="button" class="fold" data-pane="overlay">Hide</button>
+        <h1>Techno visualizer</h1>
+        <p>
+          Drop a track or open the microphone. Low, mid, and high frequencies
+          draw the picture. Describe shapes and colours, or pick a template, on the right.
+          Audio stays on this machine.
+        </p>
+        <label class="file-btn">
+          Choose a track
+          <input
+            id="file"
+            type="file"
+            accept="audio/*,.mp3,.wav,.flac,.ogg,.m4a,.aac,.aiff,.aif"
+          />
+        </label>
+      </div>
+    </div>
+
+    <div id="hud" class="hud hidden">
+      <button type="button" class="fold" data-pane="hud">Hide</button>
+      <div id="track-name" class="track"></div>
+      <label class="time-label">
+        <input
+          id="time"
+          class="time"
+          type="text"
+          inputmode="decimal"
+          spellcheck="false"
+          aria-label="Jump to time"
+          title="Type a time, such as 1:30 or 90.5, then press Enter"
+        />
+        <span id="duration" class="duration"></span>
+      </label>
+      <div class="transport">
+        <button id="play" type="button">Play</button>
+        <button id="open" type="button">Open</button>
+      </div>
+    </div>
+
+    <div id="timeline" class="timeline hidden">
+      <button type="button" class="fold" data-pane="timeline">Hide</button>
+      <input id="seek" type="range" min="0" max="1" step="0.01" value="0" aria-label="Track position" />
+    </div>
+
+    <input
+      id="file-hud"
+      class="sr-only"
+      type="file"
+      accept="audio/*,.mp3,.wav,.flac,.ogg,.m4a,.aac,.aiff,.aif"
+    />
+
+    <aside id="studio" class="studio">
+      <button type="button" class="fold" data-pane="studio">Hide</button>
+      <form id="style-form">
+        <label class="style-label" for="style-text">Style</label>
+        <input
+          id="style-text"
+          class="style-text"
+          type="text"
+          placeholder="gold rings, violet rain, a slow flower"
+          autocomplete="off"
+          spellcheck="false"
+        />
+        <button type="submit">Apply</button>
+      </form>
+      <p class="style-hint">A sentence about shapes and colours. Chrome reads it on this machine. Other browsers use the words they recognise.</p>
+      <p id="style-note" class="style-note">Warehouse</p>
+      <div id="presets" class="presets"></div>
+      <p class="style-label">Transitions</p>
+      <div id="drop-modes" class="presets"></div>
+      <p id="drop-note" class="style-note">Listening for changes in bass and brightness.</p>
+      <p class="style-label">View</p>
+      <div class="presets">
+        <button id="view-3d" type="button" aria-pressed="false">3D</button>
+        <button id="view-orbit" type="button" aria-pressed="false" disabled>Orbit</button>
+        <button id="view-bands" type="button" aria-pressed="false">Bands</button>
+      </div>
+      <p id="view-note" class="style-note">Flat</p>
+      <p class="style-hint">Bands draws the flat picture from 16 slices of 20 Hz to 20 kHz. A clap lights the stars. A whistle draws thin waves.</p>
+      <label class="sense-row">
+        <span>Zoom</span>
+        <input id="view-zoom" type="range" min="0.45" max="3.2" step="0.05" value="1" disabled aria-label="Zoom" />
+        <span id="view-zoom-out" class="sense-out">1.0×</span>
+      </label>
+      <form id="draw-form">
+        <label class="style-label" for="draw-text">Draw</label>
+        <input id="draw-text" class="style-text" type="text" placeholder="Torus, crystal, tunnel, sphere, rosette" autocomplete="off" spellcheck="false" maxlength="180" />
+        <div class="presets draw-actions">
+          <button id="draw-go" type="submit">Draw</button>
+          <button id="draw-ai" type="button" title="Generate with the local FLUX model.">FLUX Draw</button>
+          <button id="draw-mode" type="button" aria-pressed="false" disabled>Show drawing</button>
+        </div>
+      </form>
+      <label class="sense-row draw-size-row">
+        <span>Draw size</span>
+        <input id="draw-size" type="range" min="25" max="125" step="5" value="55" />
+        <span id="draw-size-out" class="sense-out">55%</span>
+      </label>
+      <p id="draw-note" class="style-hint" role="status" aria-live="polite">Draw uses built-in geometry. FLUX Draw uses the local Mac model.</p>
+      <details class="shapes" id="shapes">
+        <summary>Shapes</summary>
+        <div class="knob-row" id="shape-knobs"></div>
+        <div class="knob-row" id="morph-knob"></div>
+        <p class="style-hint">Morph blends between 3D frames. Off keeps the selected Low shape.</p>
+      </details>
+      <div class="sense">
+        <p class="style-label">Sensitivity</p>
+        <label class="sense-row">
+          <span>Low</span>
+          <input id="sense-low" type="range" min="0.32" max="7.2" step="0.02" value="1" aria-label="Low sensitivity" />
+          <span id="sense-low-out" class="sense-out">1.0×</span>
+        </label>
+        <label class="sense-row">
+          <span>Mid</span>
+          <input id="sense-mid" type="range" min="0.32" max="7.2" step="0.02" value="1" aria-label="Mid sensitivity" />
+          <span id="sense-mid-out" class="sense-out">1.0×</span>
+        </label>
+        <label class="sense-row">
+          <span>High</span>
+          <input id="sense-high" type="range" min="0.32" max="7.2" step="0.02" value="1" aria-label="High sensitivity" />
+          <span id="sense-high-out" class="sense-out">1.0×</span>
+        </label>
+      </div>
+      <button id="mic" type="button" aria-pressed="false">Microphone</button>
+      <div id="mic-readout" class="mic-readout" hidden>
+        <div class="mic-meter" aria-hidden="true"><span id="mic-level"></span></div>
+        <p id="mic-status" class="mic-status"></p>
+        <div class="presets room-actions">
+          <button type="button" id="room-learn">Learn room noise</button>
+          <button type="button" id="room-clear" hidden>Clear</button>
+        </div>
+        <p id="room-status" class="style-hint" role="status"></p>
+        <div id="room-profile" class="room-profile" role="img" hidden></div>
+      </div>
+      <button id="record" type="button" aria-pressed="false">Record</button>
+      <p id="record-note" class="record-note">Picture about 250 KB/s, voice about 8 KB/s. A minute is about 15 MB.</p>
+      <p id="record-status" class="record-status" hidden></p>
+      <button id="hide-all" type="button">Hide interface</button>
+    </aside>
+
+    <button type="button" class="chrome-tab" id="tab-overlay" data-pane="overlay" hidden>Welcome</button>
+    <button type="button" class="chrome-tab" id="tab-hud" data-pane="hud" hidden>Transport</button>
+    <button type="button" class="chrome-tab" id="tab-timeline" data-pane="timeline" hidden>Timeline</button>
+    <button type="button" class="chrome-tab" id="tab-studio" data-pane="studio" hidden>Studio</button>
+    <p id="curtain-hint" class="curtain-hint" hidden>Press H to show the interface</p>
+
+    <p id="error" class="toast" role="alert"></p>
+    <div class="drop-veil">Drop to load</div>
+
+    <script src="js/draw-geometry.js"></script>
+    <script src="js/draw.js"></script>
+    <script src="js/style.js"></script>
+    <script src="js/prompt.js"></script>
+    <script src="js/audio.js"></script>
+    <script src="js/view3d.js"></script>
+    <script src="js/visuals.js"></script>
+    <script src="js/main.js"></script>
+  </body>
+</html>
