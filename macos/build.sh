@@ -25,7 +25,7 @@ cp "$source_dir/Saver-Info.plist" "$saver/Contents/Info.plist"
 
 flags=(-sdk "$sdk" -target "$target" -module-cache-path "$intermediate/modules" -O)
 "$swift" "${flags[@]}" -parse-as-library -module-name TechnoVisualsApp \
-  "$source_dir/Scene.swift" "$source_dir/Microphone.swift" "$source_dir/Wallpaper.swift" \
+  "$source_dir/Scene.swift" "$source_dir/Microphone.swift" "$source_dir/WallpaperSettings.swift" "$source_dir/Wallpaper.swift" \
   -o "$app/Contents/MacOS/TechnoVisuals"
 
 "$swift" "${flags[@]}" -parse-as-library -whole-module-optimization -emit-object \

@@ -93,8 +93,8 @@ final class MicrophoneMeter {
         let bass = visualLevel(energy.x, floor: -59)
         let mid = visualLevel(energy.y, floor: -56)
         let high = visualLevel(energy.z, floor: -65)
-        let attack = 1 - exp(-interval / 0.055)
-        let release = 1 - exp(-interval / 0.24)
+        let attack = 1 - exp(-interval / 0.032)
+        let release = 1 - exp(-interval / 0.18)
         func smooth(_ last: Double, _ next: Double) -> Double {
             last + (next - last) * (next > last ? attack : release)
         }
@@ -147,7 +147,7 @@ final class WallpaperMicrophone {
             throw MicrophoneError.unavailable
         }
         let meter = MicrophoneMeter(sampleRate: format.sampleRate, channels: Int(format.channelCount))
-        input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in meter.consume(buffer) }
+        input.installTap(onBus: 0, bufferSize: 512, format: format) { buffer, _ in meter.consume(buffer) }
         do {
             engine.prepare()
             try engine.start()

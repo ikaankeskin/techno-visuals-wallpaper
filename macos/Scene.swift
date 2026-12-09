@@ -188,7 +188,7 @@ final class WireScene {
             let x = origin.x + cos(phase) * spread
             let fall = mode == "rain" ? unit * 0.18 * (t * 0.6 + dot.phase).truncatingRemainder(dividingBy: 1) : 0
             let y = origin.y + sin(phase) * spread * 0.78 - fall
-            let shine = 0.11 + high * (0.12 + 0.12 * sin(t * 1.45 + dot.phase))
+            let shine = 0.10 + high * (0.27 + 0.13 * sin(t * 2.1 + dot.phase))
             let ink = color(highHue + dot.phase * 3, appearance?.highSaturation ?? 0.48, 0.94, shine)
             if mode == "ticks" || mode == "rain" || mode == "shards" {
                 let length = 2 + high * (mode == "ticks" ? 3 : 8)
@@ -234,7 +234,7 @@ final class WireScene {
         for orbit in 0..<2 {
             let path = CGMutablePath()
             let incline = Double(orbit) * 0.88 - 0.30
-            let radius = unit * (0.30 + Double(orbit) * 0.063 + mid * 0.026)
+            let radius = unit * (0.28 + Double(orbit) * 0.063 + mid * 0.07)
             let mode = appearance?.midForm ?? "orbit"
             let steps = mode == "polygon" ? 5 : 96
             for i in 0...steps {
@@ -256,7 +256,7 @@ final class WireScene {
             ctx.strokePath()
         }
 
-        let size = unit * (0.194 + bass * 0.060 + kick * 0.027)
+        let size = unit * (signal == nil ? 0.194 + bass * 0.060 : 0.172 + bass * 0.106 + kick * 0.048)
         let interval = appearance?.morphEvery ?? 0
         let sequence = ["ellipse", "block", "ring", "flower", "star", "die"]
         var layers = [(form, 1.0)]

@@ -945,17 +945,11 @@
 
   let last = performance.now();
   if (window.technoNativeStudio) {
-    const desktopMic = new TechnoAudio();
-    let lastDesktopSample = performance.now();
     const lowShapes = TechnoStyle.shapes.low;
+    let desktopRevision = window.technoInitialRevision || 0;
 
-    window.technoSetDesktopFrame = function (form) {
-      const index = lowShapes.findIndex(shape => shape.id === form);
-      if (index >= 0) setShape("low", index);
-    };
-
-    const saved = window.technoInitialSettings;
-    if (saved?.baseStyle && saved.appearance) {
+    function applyDesktopSettings(saved) {
+      if (!saved?.baseStyle || !saved.appearance) return;
       applyStyle({ style: saved.baseStyle, note: saved.baseStyle.name });
       selectTransitionMode(TechnoStyle.dropMode(saved.mode).id);
       for (const channel of senseChannels) {
@@ -969,6 +963,16 @@
       view.yaw = saved.appearance.yaw;
       view.pitch = saved.appearance.pitch;
       setMorphStep(Math.max(0, morphSteps.findIndex(step => step.every === saved.appearance.morphEvery)));
+    }
+
+    window.technoApplyWallpaperSettings = function (saved, revision) {
+      applyDesktopSettings(saved);
+      desktopRevision = revision;
+      return desktopRevision;
+    };
+
+    if (window.technoInitialSettings) {
+      applyDesktopSettings(window.technoInitialSettings);
     } else if (lowShapes.some(shape => shape.id === window.technoInitialFrame)) {
       baseStyle.lowForm = window.technoInitialFrame;
       appliedKey = "";
@@ -987,36 +991,21 @@
       };
     }
 
-    window.technoDesktopState = function (nativeMic) {
+    window.technoDesktopState = function () {
       const now = performance.now();
       const active = audio.playing || audio.listening;
-      const native = Array.isArray(nativeMic);
-      if (native !== desktopMic.listening) desktopMic._resetDrop();
-      desktopMic.listening = native;
-      if (native) {
-        const [bass, mid, high, kick] = nativeMic;
-        desktopMic.mixBands[3] = bass;
-        desktopMic.mixBands[4] = mid;
-        desktopMic.mixBands[7] = high;
-        desktopMic.kick = kick;
-        desktopMic._watchDrop(Math.min(0.2, (now - lastDesktopSample) / 1000));
-      } else if (active && now - last > 65) {
-        // Keep the desktop reacting if WebKit pauses the hidden Studio canvas.
+      if (active && now - last > 65) {
+        // Keep file analysis running if WebKit pauses the hidden Studio canvas.
         audio.sample(Math.min(0.12, (now - last) / 1000));
         last = now;
         paintDrop();
       }
-      lastDesktopSample = now;
-      const source = native ? desktopMic : audio;
-      const responsive = (native || active) && dropMode !== "off" && source.phraseTick > 0;
-      const style = responsive
-        ? TechnoStyle.phraseOf(baseStyle, dropMode, source.phrase, source.phraseTick, source.phraseVariant)
-        : baseStyle;
       return {
-        appearance: appearanceFor(style),
+        revision: desktopRevision,
+        appearance: appearanceFor(active ? visuals.style : baseStyle),
         saved: { baseStyle, mode: dropMode, appearance: appearanceFor(baseStyle) },
-        beat: native || active ? { count: source.beatCount, phase: source.beatPhase, bpm: source.bpm } : null,
-        track: active && !native ? {
+        beat: active ? { count: audio.beatCount, phase: audio.beatPhase, bpm: audio.bpm } : null,
+        track: active ? {
           bass: Math.max(audio.view.sub, audio.view.bass, audio.view.kickBody),
           mid: Math.max(audio.view.lowMid, audio.view.highMid),
           high: Math.max(audio.view.presence, audio.view.air),

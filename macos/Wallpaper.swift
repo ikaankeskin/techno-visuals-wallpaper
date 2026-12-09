@@ -51,12 +51,15 @@ final class WallpaperApp: NSObject, NSApplicationDelegate, WKUIDelegate, NSMenuD
     private var lastPoll = 0.0
     private var polling = false
     private var shape = UserDefaults.standard.string(forKey: "frame") ?? "ring"
-    private var shapesMenu: NSMenu?
-    private var studioReady = false
+    private lazy var settingsModel = WallpaperSettings(bundle: .main)
+    private var menuChoices: [NSMenuItem] = []
+    private var revision = 0
+    private var previousTime: Double?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        if let stored = savedSettings?["appearance"] as? [String: Any] { appearance = DesktopAppearance(stored) }
         if !selectedFrameIDs.contains(shape) { shape = "ring" }
+        if savedSettings == nil { savedSettings = settingsModel?.initial(frame: shape) }
+        if let stored = savedSettings?["appearance"] as? [String: Any] { appearance = DesktopAppearance(stored) }
         status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         status.button?.image = NSImage(systemSymbolName: "waveform.path", accessibilityDescription: "Techno Visuals")
         if status.button?.image == nil { status.button?.title = "Techno Visuals" }
@@ -67,19 +70,7 @@ final class WallpaperApp: NSObject, NSApplicationDelegate, WKUIDelegate, NSMenuD
         micStatus.isEnabled = false
         micStatus.isHidden = true
         menu.addItem(withTitle: "Open Studio", action: #selector(openStudio), keyEquivalent: "")
-        let shapes = NSMenu()
-        for (name, id) in [("Torus", "ring"), ("Die", "die"), ("Ellipsoid", "ellipse"),
-                           ("Bevelled Block", "block"), ("Flower", "flower"), ("Star", "star")] {
-            let item = shapes.addItem(withTitle: name, action: #selector(chooseShape(_:)), keyEquivalent: "")
-            item.representedObject = id
-        }
-        shapes.autoenablesItems = false
-        for item in shapes.items {
-            item.target = self
-            item.state = item.representedObject as? String == shape ? .on : .off
-        }
-        shapesMenu = shapes
-        menu.addItem(withTitle: "Wallpaper Frame", action: nil, keyEquivalent: "").submenu = shapes
+        menu.addItem(withTitle: "Wallpaper Settings", action: nil, keyEquivalent: "").submenu = makeSettingsMenu()
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit Techno Visuals", action: #selector(quit), keyEquivalent: "q")
         for item in menu.items where item.action != nil { item.target = self }
@@ -95,32 +86,84 @@ final class WallpaperApp: NSObject, NSApplicationDelegate, WKUIDelegate, NSMenuD
         rebuildDesktop()
     }
 
-    @objc private func chooseShape(_ sender: NSMenuItem) {
-        guard let id = sender.representedObject as? String, selectedFrameIDs.contains(id) else { return }
-        selectFrame(id)
-        if studioReady {
-            studio?.evaluateJavaScript("window.technoSetDesktopFrame?.('\(id)')")
+    private func makeSettingsMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.delegate = self
+        let catalog = settingsModel?.catalog ?? [:]
+        func submenu(_ name: String, key: String, in parent: NSMenu) {
+            guard let selections = catalog[key] else { return }
+            let child = NSMenu()
+            child.delegate = self
+            for selection in selections {
+                guard let title = selection["name"] as? String, let value = selection["value"] else { continue }
+                let item = child.addItem(withTitle: title, action: #selector(editWallpaper(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = ["key": key, "value": value]
+                menuChoices.append(item)
+            }
+            parent.addItem(withTitle: name, action: nil, keyEquivalent: "").submenu = child
         }
-        if var saved = savedSettings,
-           var layout = saved["appearance"] as? [String: Any],
-           var style = saved["baseStyle"] as? [String: Any] {
-            layout["lowForm"] = id
-            layout["selectedFrame"] = id
-            style["lowForm"] = id
-            saved["appearance"] = layout
-            saved["baseStyle"] = style
-            storeSettings(saved)
-            appearance = DesktopAppearance(layout)
+        submenu("Template", key: "preset", in: menu)
+        submenu("Low Shape", key: "lowForm", in: menu)
+        submenu("Mid Shape", key: "midForm", in: menu)
+        submenu("High Shape", key: "highForm", in: menu)
+        let sensitivity = NSMenu()
+        for key in ["low", "mid", "high"] { submenu(key.capitalized, key: key, in: sensitivity) }
+        menu.addItem(withTitle: "Sensitivity", action: nil, keyEquivalent: "").submenu = sensitivity
+        submenu("Zoom", key: "zoom", in: menu)
+        let orbit = menu.addItem(withTitle: "Orbit", action: #selector(editWallpaper(_:)), keyEquivalent: "")
+        orbit.target = self
+        orbit.representedObject = ["key": "orbit"]
+        menuChoices.append(orbit)
+        submenu("Morph", key: "morphEvery", in: menu)
+        submenu("Transitions", key: "mode", in: menu)
+        return menu
+    }
+
+    private func refreshSettingsMenu() {
+        guard let saved = savedSettings, let layout = saved["appearance"] as? [String: Any] else { return }
+        let style = saved["baseStyle"] as? [String: Any] ?? [:]
+        let gains = layout["sensitivity"] as? [String: Any] ?? [:]
+        for item in menuChoices {
+            guard let choice = item.representedObject as? [String: Any], let key = choice["key"] as? String else { continue }
+            if key == "orbit" {
+                item.state = layout[key] as? Bool == true ? .on : .off
+                continue
+            }
+            let current: Any?
+            switch key {
+            case "preset": current = style["id"]
+            case "mode": current = saved["mode"]
+            case "low", "mid", "high": current = gains[key]
+            default: current = layout[key]
+            }
+            item.state = (current as? NSObject)?.isEqual(choice["value"]) == true ? .on : .off
         }
     }
 
+    @objc private func editWallpaper(_ sender: NSMenuItem) {
+        guard let choice = sender.representedObject as? [String: Any], let key = choice["key"] as? String,
+              let current = savedSettings, let next = settingsModel?.edit(current, key: key, value: choice["value"] ?? NSNull()),
+              let layout = (next["appearance"] as? [String: Any]).flatMap(DesktopAppearance.init) else { return }
+        revision += 1
+        storeSettings(next)
+        appearance = layout
+        selectFrame(layout.selectedFrame)
+        refreshSettingsMenu()
+        pushSettingsToStudio()
+        if !desktop.isEmpty { tick() }
+    }
+
+    private func pushSettingsToStudio() {
+        guard let studio, let savedSettings else { return }
+        let command = "window.technoApplyWallpaperSettings?.(" + Self.jsonLiteral(savedSettings) + "," + String(revision) + ")"
+        studio.evaluateJavaScript(command, completionHandler: nil)
+    }
+
     private func selectFrame(_ id: String) {
-        guard id != shape else { return }
+        guard id != shape, selectedFrameIDs.contains(id) else { return }
         shape = id
         UserDefaults.standard.set(id, forKey: "frame")
-        for item in shapesMenu?.items ?? [] {
-            item.state = item.representedObject as? String == id ? .on : .off
-        }
     }
 
     private func storeSettings(_ next: [String: Any]) {
@@ -209,6 +252,7 @@ final class WallpaperApp: NSObject, NSApplicationDelegate, WKUIDelegate, NSMenuD
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         refreshMicrophoneMenu()
+        refreshSettingsMenu()
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
@@ -268,8 +312,8 @@ final class WallpaperApp: NSObject, NSApplicationDelegate, WKUIDelegate, NSMenuD
         timer?.invalidate()
         timer = nil
         guard awake, playing, !desktop.isEmpty else { return }
-        let next = Timer(timeInterval: 1.0 / 24.0, target: self, selector: #selector(tick), userInfo: nil, repeats: true)
-        next.tolerance = 0.008
+        let next = Timer(timeInterval: 1.0 / 30.0, target: self, selector: #selector(tick), userInfo: nil, repeats: true)
+        next.tolerance = 0.005
         RunLoop.main.add(next, forMode: .common)
         timer = next
         tick()
@@ -278,19 +322,22 @@ final class WallpaperApp: NSObject, NSApplicationDelegate, WKUIDelegate, NSMenuD
     @objc private func tick() {
         let time = CACurrentMediaTime()
         let micInput = microphone.isRunning ? microphone.levels() : nil
+        let elapsed = previousTime.map { time - $0 } ?? 0
+        previousTime = time
         if let studio, time - lastPoll >= 0.08, !polling {
             lastPoll = time
             polling = true
-            let values = micInput.map { [$0.bass, $0.mid, $0.high, $0.kick] }
-            let input = values.map(Self.jsonLiteral) ?? "null"
-            studio.evaluateJavaScript("window.technoDesktopState?.(\(input)) ?? null") { [weak self] result, _ in
+            studio.evaluateJavaScript("window.technoDesktopState?.() ?? null") { [weak self] result, _ in
                 guard let self else { return }
                 self.polling = false
                 guard let snapshot = result as? [String: Any] else { return }
-                self.studioReady = true
+                if snapshot["revision"] as? Int != self.revision {
+                    self.pushSettingsToStudio()
+                    return
+                }
                 if let layout = (snapshot["appearance"] as? [String: Any]).flatMap(DesktopAppearance.init) {
                     self.appearance = layout
-                    if self.selectedFrameIDs.contains(layout.selectedFrame) { self.selectFrame(layout.selectedFrame) }
+                    self.selectFrame(layout.selectedFrame)
                 }
                 if let saved = snapshot["saved"] as? [String: Any],
                    PropertyListSerialization.propertyList(saved, isValidFor: .binary) {
@@ -300,9 +347,15 @@ final class WallpaperApp: NSObject, NSApplicationDelegate, WKUIDelegate, NSMenuD
                 self.signal = (snapshot["track"] as? [String: Any]).flatMap(SceneSignal.init)
             }
         }
+
+        let microphoneScene = savedSettings.flatMap { settingsModel?.step($0, levels: micInput, elapsed: elapsed) }
         let activeSignal: SceneSignal?
+        let activeAppearance: DesktopAppearance?
+        let activeBeat: SceneBeat?
         if let levels = micInput {
-            activeSignal = appearance?.applySensitivity(bass: levels.bass, mid: levels.mid, high: levels.high, kick: levels.kick)
+            activeAppearance = (microphoneScene?["appearance"] as? [String: Any]).flatMap(DesktopAppearance.init) ?? appearance
+            activeBeat = (microphoneScene?["beat"] as? [String: Any]).flatMap(SceneBeat.init)
+            activeSignal = activeAppearance?.applySensitivity(bass: levels.bass, mid: levels.mid, high: levels.high, kick: levels.kick)
                 ?? SceneSignal(bass: levels.bass, mid: levels.mid, high: levels.high, kick: levels.kick)
             if time - lastMicStatus >= 0.25 {
                 lastMicStatus = time
@@ -310,12 +363,14 @@ final class WallpaperApp: NSObject, NSApplicationDelegate, WKUIDelegate, NSMenuD
             }
         } else {
             activeSignal = signal
+            activeAppearance = appearance
+            activeBeat = beat
         }
         for window in desktop {
             guard let view = window.contentView as? DesktopView else { continue }
             view.signal = activeSignal
-            view.sceneAppearance = appearance
-            view.beat = beat
+            view.sceneAppearance = activeAppearance
+            view.beat = activeBeat
             view.shape = shape
             view.time = time - start
             view.needsDisplay = true
@@ -329,6 +384,7 @@ final class WallpaperApp: NSObject, NSApplicationDelegate, WKUIDelegate, NSMenuD
             configuration.userContentController.addUserScript(WKUserScript(
                 source: """
                 window.technoNativeStudio = true;
+                window.technoInitialRevision = \(revision);
                 window.technoInitialFrame = \(Self.jsonLiteral(shape));
                 window.technoInitialSettings = \(savedSettings.map(Self.jsonLiteral) ?? "null");
                 """, injectionTime: .atDocumentStart, forMainFrameOnly: true
