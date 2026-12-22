@@ -35,6 +35,7 @@ struct WallpaperSceneFile {
               drawing.isEmpty || drawing.hasPrefix("data:image/png;base64,"),
               let size = payload["drawingSize"] as? Double, (0.25...1.25).contains(size),
               payload["drawingPhoto"] is Bool else { return false }
+        if let graph = payload["drawingGraph"], !(graph is Bool) { return false }
         if let preview = payload["preview"] {
             guard let encoded = preview as? String, encoded.hasPrefix("data:image/jpeg;base64,") else { return false }
         }

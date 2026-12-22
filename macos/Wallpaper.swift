@@ -663,6 +663,7 @@ final class WallpaperApp: NSObject, NSApplicationDelegate, WKUIDelegate, WKScrip
             let configuration = WKWebViewConfiguration()
             configuration.userContentController.add(self, name: "wallpaperApply")
             configuration.userContentController.addScriptMessageHandler(LocalFlux(page: page), contentWorld: .page, name: "localFlux")
+            configuration.userContentController.addScriptMessageHandler(RecordingExport(page: page), contentWorld: .page, name: "recordingExport")
             configuration.userContentController.addUserScript(WKUserScript(
                 source: """
                 window.technoNativeStudio = true;

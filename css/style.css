@@ -207,6 +207,45 @@ button:focus-visible {
   margin: 0 0 10px;
 }
 
+.preset-gallery {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.preset-gallery > button {
+  min-width: 0;
+}
+
+.preset-gallery > button:not(.scene-preset) {
+  padding-inline: 4px;
+  letter-spacing: 0.035em;
+}
+
+.preset-gallery > .scene-preset {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: space-between;
+  padding: 0;
+  overflow: hidden;
+  text-align: left;
+  text-transform: none;
+  letter-spacing: 0.025em;
+}
+
+.scene-preset canvas {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+}
+
+.scene-preset span {
+  display: block;
+  padding: 0.38rem 0.43rem;
+  line-height: 1.15;
+}
+
 .presets button,
 #mic,
 #record {
@@ -216,6 +255,32 @@ button:focus-visible {
 .draw-actions {
   margin-top: 8px;
   margin-bottom: 4px;
+}
+
+.flux-console {
+  margin: 5px 0 12px;
+}
+
+.flux-console summary {
+  cursor: pointer;
+  color: #b9d4d8;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+#flux-log {
+  max-height: 190px;
+  min-height: 2.5em;
+  overflow: auto;
+  padding: 8px;
+  border: 1px solid rgba(125, 226, 234, 0.25);
+  background: #070a0f;
+  color: #b9d4d8;
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .shapes {
@@ -367,6 +432,7 @@ button:focus-visible {
 
 .record-note,
 .record-status {
+  overflow-wrap: anywhere;
   margin: 8px 0 0;
   color: #9eb4b8;
   font-size: 11px;

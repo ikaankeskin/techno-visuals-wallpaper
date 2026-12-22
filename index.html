@@ -79,7 +79,11 @@
       </form>
       <p class="style-hint">A sentence about shapes and colours. Chrome reads it on this machine. Other browsers use the words they recognise.</p>
       <p id="style-note" class="style-note">Warehouse</p>
-      <div id="presets" class="presets"></div>
+      <div id="presets">
+        <p id="immersive-label" class="style-label">Immersive</p>
+        <div id="immersive-gallery" class="presets preset-gallery" role="group" aria-labelledby="immersive-label"></div>
+        <div id="scene-gallery" class="presets preset-gallery" role="group" aria-label="Visual presets"></div>
+      </div>
       <p class="style-label">Transitions</p>
       <div id="drop-modes" class="presets"></div>
       <p id="drop-note" class="style-note">Listening for changes in bass and brightness.</p>
@@ -107,7 +111,9 @@
           <button id="draw-go" type="submit">Draw</button>
           <button id="draw-ai" type="button" title="Generate with the local FLUX model.">FLUX Draw</button>
           <button id="draw-ai-setup" type="button" hidden>Set up FLUX</button>
+          <button id="draw-ai-cancel" type="button" hidden>Cancel FLUX</button>
           <button id="draw-mode" type="button" aria-pressed="false" disabled>Show drawing</button>
+          <button id="draw-graph" type="button" aria-pressed="false" hidden>Image geometry</button>
         </div>
       </form>
       <label class="sense-row draw-size-row">
@@ -116,6 +122,10 @@
         <span id="draw-size-out" class="sense-out">55%</span>
       </label>
       <p id="draw-note" class="style-hint" role="status" aria-live="polite">Draw uses built-in geometry. FLUX Draw uses the local Mac model.</p>
+      <details id="flux-console" class="flux-console" hidden>
+        <summary>FLUX console</summary>
+        <pre id="flux-log" tabindex="0" aria-label="FLUX process log"></pre>
+      </details>
       <details class="shapes" id="shapes">
         <summary>Shapes</summary>
         <div class="knob-row" id="shape-knobs"></div>
@@ -152,8 +162,9 @@
         <div id="room-profile" class="room-profile" role="img" hidden></div>
       </div>
       <button id="record" type="button" aria-pressed="false">Record</button>
+      <button id="record-discard" type="button" hidden>Discard take</button>
       <p id="record-note" class="record-note">Picture about 250 KB/s, voice about 8 KB/s. A minute is about 15 MB.</p>
-      <p id="record-status" class="record-status" hidden></p>
+      <p id="record-status" class="record-status" aria-live="off" hidden></p>
       <button id="hide-all" type="button">Hide interface</button>
     </aside>
 
@@ -171,7 +182,9 @@
     <script src="js/style.js"></script>
     <script src="js/prompt.js"></script>
     <script src="js/audio.js"></script>
+    <script src="js/scenes.js"></script>
     <script src="js/view3d.js"></script>
+    <script src="js/artwork-graph.js"></script>
     <script src="js/visuals.js"></script>
     <script src="js/main.js"></script>
   </body>

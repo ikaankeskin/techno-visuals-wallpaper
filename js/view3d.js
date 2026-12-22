@@ -78,12 +78,16 @@ class TechnoView {
       const tempo = audio.bpm > 40 ? audio.bpm : 128;
       this.yaw += dt * (tempo / 60) * (Math.PI * 2 / 16);
     }
-    const pitch = Math.max(-1.05, Math.min(1.05, this.pitch));
+    const immersive = TechnoScenes.isImmersive(visuals.style.scene);
+    const forward = immersive || visuals.style.scene === "tunnel";
+    const pitch = Math.max(-1.05, Math.min(1.05, this.pitch)) * (forward ? 0.22 : 1);
+    const yaw = forward ? Math.sin(this.yaw) * (immersive ? 0.18 : 0.29) : this.yaw;
+    const radius = immersive ? 1.7 + this.radius * 0.45 : this.radius;
     const cp = Math.cos(pitch);
     const eye = [
-      this.radius * Math.sin(this.yaw) * cp,
-      this.radius * Math.sin(pitch),
-      this.radius * Math.cos(this.yaw) * cp,
+      radius * Math.sin(yaw) * cp,
+      radius * Math.sin(pitch),
+      radius * Math.cos(yaw) * cp,
     ];
     this._eye = eye;
     const aspect = this.canvas.width / Math.max(1, this.canvas.height);
@@ -99,22 +103,38 @@ class TechnoView {
     gl.depthMask(true);
     gl.disable(gl.BLEND);
 
-    const built = this._build(audio, visuals, dt);
-    for (let i = 0; i < built.meshes.length; i++) {
-      this._paintMesh(built.meshes[i]);
+    const graph = visuals.artworkGraph();
+    const built = graph ? null : this._build(audio, visuals, dt);
+    if (built) {
+      for (const mesh of built.meshes) this._paintMesh(mesh);
     }
 
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
     gl.depthMask(false);
-    this._paintLines(built.lines);
-    this._paintLines(built.centre, true);
-    this._paintPoints(built.points);
+    if (built) {
+      this._paintLines(built.lines);
+      this._paintLines(built.centre, true);
+      this._paintPoints(built.points);
+    }
     gl.depthMask(true);
     gl.disable(gl.DEPTH_TEST);
     const sprite = visuals.drawingTexture();
-    if (sprite) this._paintDrawn(sprite, visuals.drawnRev, visuals.drawingScale(audio));
-    this._paintHud(hud, visuals.style.drop ? audio.dropPulse || 0 : 0);
+    if (sprite) {
+      const point = this._drawingPlane(visuals.drawingScale(audio));
+      if (graph) {
+        const lines = [];
+        TechnoArtworkGraph.render(graph, audio, visuals.scenePhase(), visuals.style, (path, hue, alpha, width, depth) => {
+          const color = rgbOf(hue, Math.min(100, visuals.style.sat + 14), 77, alpha);
+          for (let i = 1; i < path.length; i++) {
+            pushLine(lines, point(...path[i - 1], depth), point(...path[i], depth), color);
+          }
+        });
+        this._paintLines(lines);
+      }
+      this._paintDrawn(sprite, visuals.drawnRev, point);
+    }
+    this._paintHud(hud, visuals.style.drop && !graph ? audio.dropPulse || 0 : 0);
   }
 
   _build(audio, visuals, dt) {
@@ -124,6 +144,19 @@ class TechnoView {
     const lines = [];
     const centre = [];
     const points = [];
+    if (style.scene) {
+      const phase = visuals.scenePhase();
+      if (this.canvas) phase.aspect = this.canvas.width / Math.max(1, this.canvas.height);
+      TechnoScenes.compose(style, audio, phase, (path, hue, alpha) => {
+        const color = rgbOf(hue, style.sat, 78, alpha);
+        for (let i = 1; i < path.length; i++) pushLine(lines, path[i - 1], path[i], color);
+      }, (path, hue, alpha, size) => {
+        points.push({ verts: path.flat(), color: rgbOf(hue, style.sat, 79, alpha), size: size * visuals.dpr });
+      }, (id, reach, spin, hue, opacity) => {
+        paintFrame(centre, id, reach, spin, rgbOf(hue, style.sat, 86, opacity), 1);
+      });
+      return { meshes, lines, centre, points };
+    }
     const space = { r: 0, core: 0 };
     this._low(centre, lines, style, detail, visuals, audio, space);
     this._mid(meshes, lines, points, style, detail, visuals, audio, space);
@@ -509,9 +542,27 @@ class TechnoView {
     }
   }
 
-  _paintDrawn(source, rev, scale) {
+  _drawingPlane(scale) {
+    const eye = this._eye;
+    const distance = Math.hypot(...eye) || 1;
+    const [fx, fy, fz] = eye.map(value => value / distance);
+    const [rx, ux, , , ry, uy, , , rz, uz] = this._view;
+    const place = distance * 0.5;
+    const size = (distance - place) * 0.28 * scale;
+    // Shape the graph in layers behind the front-facing artwork.
+    return (x, y, depth = 0) => {
+      const z = place - depth * size;
+      return [
+        fx * z + (rx * x - ux * y) * size,
+        fy * z + (ry * x - uy * y) * size,
+        fz * z + (rz * x - uz * y) * size,
+      ];
+    };
+  }
+
+  _paintDrawn(source, rev, point) {
     const gl = this.gl;
-    if (!this.plateProgram || !this._eye) return;
+    if (!this.plateProgram) return;
     this._quiet();
     gl.useProgram(this.plateProgram);
     if (!this.plateTexture) {
@@ -528,29 +579,10 @@ class TechnoView {
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
       this.plateRev = rev;
     }
-    const eye = this._eye;
-    const fl = Math.hypot(eye[0], eye[1], eye[2]) || 1;
-    const fx = eye[0] / fl;
-    const fy = eye[1] / fl;
-    const fz = eye[2] / fl;
-    const [rx, ux, , , ry, uy, , , rz, uz] = this._view;
-    // Keep the artwork in front of the camera even at maximum zoom.
-    const place = fl * 0.5;
-    const size = (fl - place) * 0.28 * scale;
-    const ox = fx * place;
-    const oy = fy * place;
-    const oz = fz * place;
-    function corner(su, sr) {
-      return [
-        ox + ux * su + rx * sr,
-        oy + uy * su + ry * sr,
-        oz + uz * su + rz * sr,
-      ];
-    }
-    const a = corner(size, -size);
-    const b = corner(size, size);
-    const c = corner(-size, -size);
-    const d = corner(-size, size);
+    const a = point(-1, -1);
+    const b = point(1, -1);
+    const c = point(-1, 1);
+    const d = point(1, 1);
     const verts = [
       a[0], a[1], a[2], 0, 1,
       b[0], b[1], b[2], 1, 1,
@@ -1113,7 +1145,7 @@ function buildFrame(id) {
   return segments;
 }
 
-function paintFrame(lines, id, reach, spin, colour, fade) {
+function forEachFrameEdge(id, reach, spin, emit) {
   const slice = id === "ring" || id === "flower" || id === "star";
   const yaw = Math.cos(spin);
   const yawSin = Math.sin(spin);
@@ -1126,8 +1158,14 @@ function paintFrame(lines, id, reach, spin, colour, fade) {
     return [px * reach, (y * tilt - pz * tiltSin) * reach, (y * tiltSin + pz * tilt) * reach];
   }
   for (const [a, b, opacity] of CENTRE_FRAMES[id]) {
-    pushLine(lines, vertex(a), vertex(b), [colour[0], colour[1], colour[2], colour[3] * fade * opacity]);
+    emit(vertex(a), vertex(b), opacity);
   }
+}
+
+function paintFrame(lines, id, reach, spin, colour, fade) {
+  forEachFrameEdge(id, reach, spin, (a, b, opacity) => {
+    pushLine(lines, a, b, [colour[0], colour[1], colour[2], colour[3] * fade * opacity]);
+  });
 }
 
 function superPeak(m, n1, n2, n3) {

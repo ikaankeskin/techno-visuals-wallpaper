@@ -26,6 +26,8 @@ class TechnoVisuals {
     this.drawnPalette = "";
     this.drawingSize = 0.55;
     this.drawnPhoto = false;
+    this.drawnGraph = null;
+    this.drawnGraphOn = false;
     this.drawnRev = 0;
     this.bandsOn = false;
     this.hearingPhase = 0;
@@ -76,12 +78,13 @@ class TechnoVisuals {
     const bg = this.style.bg;
     ctx.fillStyle = "rgba(" + bg[0] + "," + bg[1] + "," + bg[2] + "," + this.style.trail + ")";
     ctx.fillRect(0, 0, w, h);
-    const pulse = this.style.drop ? audio.dropPulse || 0 : 0;
-    if (pulse > 0.04) {
+    const graph = this.artworkGraph();
+    const pulse = this.style.drop && !graph ? audio.dropPulse || 0 : 0;
+    if (pulse > 0.04 && !TechnoScenes.isImmersive(this.style.scene)) {
       ctx.fillStyle = "rgba(255, 255, 255, " + pulse * 0.28 + ")";
       ctx.fillRect(0, 0, w, h);
     }
-    if (this.style.strobe && audio.section === "drop") {
+    if (!graph && this.style.strobe && audio.section === "drop") {
       const flash = Math.sin(performance.now() / 62) > 0.15;
       if (flash) {
         ctx.fillStyle = "rgba(255, 255, 255, 0.16)";
@@ -90,9 +93,13 @@ class TechnoVisuals {
     }
 
     this._drawVignette(ctx, cx, cy, baseR, w, h, specH);
+    if (graph) this._advanceMotion(audio, dt);
     if (this.bandsOn) {
       this._drawHearing(ctx, audio, cx, cy, baseR, dt, dpr);
-    } else {
+    } else if (!graph && this.style.scene) {
+      this._advanceMotion(audio, dt);
+      TechnoScenes.paint(ctx, this.style, audio, this.scenePhase(), w, h - specH, dpr, this.view?.zoom || 1);
+    } else if (!graph) {
       this._drawCrown(ctx, audio, cx, cy, baseR, dpr);
       this._drawLow(ctx, audio, cx, cy, baseR, dt, dpr);
       this._drawMid(ctx, audio, cx, cy, baseR, dt, dpr);
@@ -286,10 +293,16 @@ class TechnoVisuals {
     ctx.stroke();
   }
 
-  setDrawing(source, photo) {
+  setDrawing(source, photo, graphOn = photo) {
     this.drawnSource = source;
     this.drawnPhoto = photo;
+    this.drawnGraph = source && photo ? TechnoArtworkGraph.prepare(source) : null;
+    this.drawnGraphOn = graphOn && !!this.drawnGraph;
     this.drawnPalette = "";
+  }
+
+  artworkGraph() {
+    return this.drawnOn && this.drawnGraphOn ? this.drawnGraph : null;
   }
 
   drawingTexture() {
@@ -329,7 +342,23 @@ class TechnoVisuals {
     ctx.save();
     ctx.translate(cx, cy);
     ctx.rotate(Math.sin(this.lowPhase) * 0.05);
-    ctx.globalCompositeOperation = "screen";
+    const graph = this.artworkGraph();
+    if (graph) {
+      ctx.lineJoin = "round";
+      ctx.lineCap = "round";
+      TechnoArtworkGraph.render(graph, audio, this.scenePhase(), this.style, (path, hue, opacity, width) => {
+        ctx.beginPath();
+        path.forEach(([x, y], i) => {
+          if (i === 0) ctx.moveTo(x * size, y * size);
+          else ctx.lineTo(x * size, y * size);
+        });
+        ctx.lineWidth = width * this.dpr;
+        ctx.strokeStyle = this._hsla(hue, Math.min(100, this.style.sat + 14), 77, opacity);
+        ctx.stroke();
+      });
+    } else {
+      ctx.globalCompositeOperation = "screen";
+    }
     ctx.drawImage(sprite, -size, -size, size * 2, size * 2);
     ctx.restore();
   }
@@ -354,6 +383,10 @@ class TechnoVisuals {
     this.view.drawScene(audio, this, this.showHud ? this.hud : null, dt);
   }
 
+  scenePhase() {
+    return { low: this.lowPhase, mid: this.midSpin, air: this.airSpin, shocks: this.shocks, morphEvery: this.view?.morphEvery || 0 };
+  }
+
   _advanceMotion(audio, dt) {
     const style = this.style;
     const detail = this._detail(audio);
@@ -366,9 +399,17 @@ class TechnoVisuals {
     this.lowPhase += dt * (0.28 + sub * 0.2) * style.motion;
     this.midSpin += dt * (0.25 + energy * 0.9 + tilt * 0.7) * style.motion;
     this.airSpin += dt * (1.4 + (detail.air || 0) * 7 + (detail.presence || 0) * 1.5) * style.motion;
+    if (style.scene) {
+      const kick = audio.kick || 0;
+      const click = audio.click || 0;
+      this.lowPhase += dt * (1.9 * kick + 0.55 * (detail.kickBody || 0)) * style.motion;
+      this.midSpin += dt * (1.7 * energy + 0.68 * kick) * style.motion;
+      this.airSpin += dt * (2.1 * click) * style.motion;
+    }
     const kick = audio.kick || 0;
-    if (style.shock && kick > 0.7 && this.kickArmed) {
-      this.shocks.push({ age: 0, life: 0.4 });
+    const graph = this.artworkGraph();
+    if ((style.shock || graph) && kick > 0.7 && this.kickArmed) {
+      this.shocks.push({ age: 0, life: graph || TechnoScenes.isImmersive(style.scene) ? 0.65 : 0.4 });
       this.kickArmed = false;
     }
     if (kick < 0.22) this.kickArmed = true;

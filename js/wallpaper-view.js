@@ -12,6 +12,7 @@
   let configuration = 0;
   let styleKey = "";
   let pictureKey = "";
+  let pictureIsPhoto = false;
   let last = 0;
   let lastInputAt = -Infinity;
   let input = null;
@@ -63,7 +64,7 @@
     styleKey = "";
     visuals.drawingSize = scene.drawingSize;
     const source = scene.drawing || "";
-    if (pictureKey !== source) {
+    if (pictureKey !== source || pictureIsPhoto !== scene.drawingPhoto) {
       visuals.drawnOn = false;
       visuals.setDrawing(null, false);
       if (source) {
@@ -75,11 +76,13 @@
         canvas.width = image.width;
         canvas.height = image.height;
         canvas.getContext("2d").drawImage(image, 0, 0);
-        visuals.setDrawing(canvas, applied.drawingPhoto);
+        visuals.setDrawing(canvas, scene.drawingPhoto, scene.drawingGraph === true);
         visuals.drawnOn = true;
       }
       pictureKey = source;
+      pictureIsPhoto = scene.drawingPhoto;
     }
+    visuals.drawnGraphOn = scene.drawingGraph === true && !!visuals.drawnGraph;
     last = 0;
     if (!paint(performance.now())) return false;
     const canvas = use3d ? view.canvas : stage;

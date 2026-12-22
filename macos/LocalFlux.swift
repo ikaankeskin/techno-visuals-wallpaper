@@ -1,11 +1,17 @@
 import Foundation
 import WebKit
 
-/// The bundled Studio can use the same offline checkpoint as the browser app.
+/// Routes Studio's FLUX controls through the same setup and model selection as the browser app.
 final class LocalFlux: NSObject, WKScriptMessageHandlerWithReply {
     private let page: URL
     private let queue = DispatchQueue(label: "com.ikaankeskin.technovisuals.flux", qos: .userInitiated)
-    private var working = false
+    private let savedLog = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Logs/Techno Visuals/FLUX.log")
+    private var activeAction: String?
+    private var activeLog: URL?
+    private var cancelledAt: URL?
+    private var startedAt: Date?
+    private var lastDiagnostics: String?
 
     init(page: URL) {
         self.page = page.standardizedFileURL
@@ -15,12 +21,37 @@ final class LocalFlux: NSObject, WKScriptMessageHandlerWithReply {
                                replyHandler: @escaping (Any?, String?) -> Void) {
         guard message.frameInfo.isMainFrame, message.frameInfo.request.url?.standardizedFileURL == page,
               let body = message.body as? [String: Any], let action = body["action"] as? String,
-              ["status", "setup", "draw"].contains(action) else {
+              ["status", "setup", "draw", "console", "cancel"].contains(action) else {
             replyHandler(nil, "Open the built-in Techno Visuals Studio to use FLUX.")
             return
         }
-        guard !working else {
-            replyHandler(nil, "FLUX is already working.")
+        if action == "console" {
+            let log = activeLog.flatMap(readLog) ?? lastDiagnostics ?? readLog(savedLog) ?? ""
+            let seconds = startedAt.map { max(0, Int(Date().timeIntervalSince($0))) } ?? 0
+            replyHandler(["log": log, "action": activeAction ?? "", "seconds": seconds], nil)
+            return
+        }
+        if action == "cancel" {
+            guard let cancelledAt else {
+                replyHandler(["cancelled": false], nil)
+                return
+            }
+            do {
+                try Data().write(to: cancelledAt)
+                replyHandler(["cancelled": true], nil)
+            } catch {
+                replyHandler(nil, "Could not stop the drawing. " + error.localizedDescription)
+            }
+            return
+        }
+        if let running = activeAction {
+            if action == "status" {
+                let detail = activeLog.flatMap(lastMessage)
+                let status = detail ?? (running == "setup" ? "Preparing FLUX…" : "FLUX is drawing…")
+                replyHandler(["ready": running == "draw", "busy": true, "detail": status], nil)
+            } else {
+                replyHandler(nil, "FLUX is already working.")
+            }
             return
         }
         let prompt = body["prompt"] as? String ?? ""
@@ -28,11 +59,34 @@ final class LocalFlux: NSObject, WKScriptMessageHandlerWithReply {
             replyHandler(nil, "Enter a shorter FLUX prompt.")
             return
         }
-        working = true
-        queue.async {
-            let result = Result { try self.perform(action: action, prompt: prompt) }
+
+        let files = FileManager.default
+        let temp = files.temporaryDirectory.appendingPathComponent("techno-flux-" + UUID().uuidString)
+        var log = temp.appendingPathComponent("process.log")
+        do {
+            try files.createDirectory(at: temp, withIntermediateDirectories: false)
+            if action == "draw", prepareSavedLog() {
+                log = savedLog
+            }
+        } catch {
+            replyHandler(nil, error.localizedDescription)
+            return
+        }
+        let cancel = action == "draw" ? temp.appendingPathComponent("cancel") : nil
+        activeAction = action
+        activeLog = action == "status" ? nil : log
+        cancelledAt = cancel
+        startedAt = Date()
+        queue.async { [log] in
+            let result = Result { try self.perform(action: action, prompt: prompt, temp: temp, log: log, cancel: cancel) }
+            let diagnostics = action == "status" ? nil : self.readLog(log)
+            try? files.removeItem(at: temp)
             DispatchQueue.main.async {
-                self.working = false
+                self.activeAction = nil
+                self.activeLog = nil
+                self.cancelledAt = nil
+                self.startedAt = nil
+                if let diagnostics { self.lastDiagnostics = diagnostics }
                 switch result {
                 case .success(let payload): replyHandler(payload, nil)
                 case .failure(let error): replyHandler(nil, error.localizedDescription)
@@ -41,60 +95,57 @@ final class LocalFlux: NSObject, WKScriptMessageHandlerWithReply {
         }
     }
 
-    private func perform(action: String, prompt: String) throws -> [String: Any] {
-        let files = FileManager.default
-        let home = files.homeDirectoryForCurrentUser
-        let env = ProcessInfo.processInfo.environment
-        func override(_ key: String, default defaultPath: String) -> URL {
-            if let path = env[key], !path.isEmpty {
-                return URL(fileURLWithPath: NSString(string: path).expandingTildeInPath)
-            }
-            return home.appendingPathComponent(defaultPath)
+    private func prepareSavedLog() -> Bool {
+        do {
+            try FileManager.default.createDirectory(at: savedLog.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data().write(to: savedLog, options: .atomic)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: savedLog.path)
+            return true
+        } catch {
+            return false
         }
-        let model = override("TECHNO_MODEL_DIR", default: "Models/FLUX.2-klein-4B-MLX").appendingPathComponent("8bit")
-        let runtime = override("TECHNO_FLUX_RUNTIME", default: ".local/share/techno-visuals/flux").appendingPathComponent("bin")
-        let python = runtime.appendingPathComponent("python")
-        let generator = runtime.appendingPathComponent("mflux-generate-flux2")
-        let folder = page.deletingLastPathComponent()
-        let script = folder.appendingPathComponent("flux_server.py")
-        let temp = files.temporaryDirectory.appendingPathComponent("techno-flux-" + UUID().uuidString)
-        try files.createDirectory(at: temp, withIntermediateDirectories: false)
-        defer { try? files.removeItem(at: temp) }
+    }
 
-        let log = temp.appendingPathComponent("process.log")
+    private func perform(action: String, prompt: String, temp: URL, log: URL, cancel: URL?) throws -> [String: Any] {
+        let script = page.deletingLastPathComponent().appendingPathComponent("start-flux.sh")
+        if action == "status" {
+            let exit = try run(script, ["--status"], log: log)
+            return ["ready": exit == 0, "busy": exit == 3, "resumeOnOpen": exit == 4,
+                    "detail": lastMessage(log) ?? ""]
+        }
         if action == "setup" {
-            let setup = folder.appendingPathComponent("start-flux.sh")
-            guard try run(URL(fileURLWithPath: "/bin/bash"), [setup.path, "--setup-only"], log: log) == 0 else {
-                throw FluxError("Setup could not finish. " + lastMessage(log))
+            guard try run(script, ["--setup-only"], log: log) == 0 else {
+                throw FluxError(lastMessage(log) ?? "FLUX setup paused. Choose Resume FLUX setup to continue.")
             }
             return ["ready": true]
         }
 
-        let hasRuntime = files.isExecutableFile(atPath: python.path) && files.isExecutableFile(atPath: generator.path)
-        if action == "status" {
-            let ready = hasRuntime
-                ? try run(python, [script.path, "--model", model.path, "--check-model"], log: log) == 0
-                : false
-            return ["ready": ready]
-        }
-        guard hasRuntime else { throw FluxError("Choose Set up FLUX first.") }
-
         let input = temp.appendingPathComponent("prompt.txt")
         try Data(prompt.utf8).write(to: input)
         let output = temp.appendingPathComponent("drawing.png")
-        let args = [script.path, "--generator", generator.path, "--model", model.path, "--draw", output.path]
-        guard try run(python, args, log: log, input: input) == 0 else {
-            throw FluxError(lastMessage(log))
+        var arguments = ["--draw", output.path]
+        if let cancel { arguments.append(cancel.path) }
+        let exit = try run(script, arguments, log: log, input: input)
+        if exit == 130 || (cancel.map { FileManager.default.fileExists(atPath: $0.path) } ?? false) {
+            return ["cancelled": true]
+        }
+        guard exit == 0 else {
+            if readLog(log)?.contains("[metal::load_device] No Metal device available") == true {
+                throw FluxError("FLUX could not access the Mac’s Metal GPU. See the FLUX console.")
+            }
+            throw FluxError(lastMessage(log) ?? "FLUX could not finish drawing. See the FLUX console.")
         }
         let data = try Data(contentsOf: output)
         return ["png": data.base64EncodedString()]
     }
 
-    private func run(_ executable: URL, _ arguments: [String], log: URL, input: URL? = nil) throws -> Int32 {
+    private func run(_ script: URL, _ arguments: [String], log: URL, input: URL? = nil) throws -> Int32 {
         let process = Process()
-        process.executableURL = executable
-        process.arguments = arguments
-        FileManager.default.createFile(atPath: log.path, contents: nil)
+        process.executableURL = URL(fileURLWithPath: "/bin/bash")
+        process.arguments = [script.path] + arguments
+        if !FileManager.default.fileExists(atPath: log.path) {
+            FileManager.default.createFile(atPath: log.path, contents: nil)
+        }
         let output = try FileHandle(forWritingTo: log)
         defer { try? output.close() }
         let source = try input.map { try FileHandle(forReadingFrom: $0) }
@@ -107,10 +158,22 @@ final class LocalFlux: NSObject, WKScriptMessageHandlerWithReply {
         return process.terminationStatus
     }
 
-    private func lastMessage(_ log: URL) -> String {
-        let detail = (try? String(contentsOf: log, encoding: .utf8))?.split(whereSeparator: \.isNewline).last
-        if let detail, !detail.isEmpty { return String(detail.suffix(350)) }
-        return "FLUX did not complete on this Mac."
+    private func readLog(_ log: URL) -> String? {
+        guard let handle = try? FileHandle(forReadingFrom: log) else { return nil }
+        defer { try? handle.close() }
+        guard let end = try? handle.seekToEnd() else { return nil }
+        try? handle.seek(toOffset: end > 10000 ? end - 10000 : 0)
+        guard let data = try? handle.read(upToCount: 10000) else { return nil }
+        return String(decoding: data, as: UTF8.self)
+            .replacingOccurrences(of: "\u{001B}\\[[0-?]*[ -/]*[@-~]", with: "", options: .regularExpression)
+            .split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n")
+    }
+
+    private func lastMessage(_ log: URL) -> String? {
+        readLog(log)?.split(separator: "\n").last.map { String($0.suffix(350)) }
     }
 
     private struct FluxError: LocalizedError {

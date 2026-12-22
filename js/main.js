@@ -45,6 +45,11 @@
   let displayedFloor = null;
   const recordBtn = document.getElementById("record");
   const recordStatus = document.getElementById("record-status");
+  const recordDiscard = document.getElementById("record-discard");
+  const recordingExport = window.webkit?.messageHandlers?.recordingExport;
+  let pendingTake = null;
+  let recordSaving = false;
+  let recordStarting = false;
   const VIDEO_BPS = 2000000;
   const AUDIO_BPS = 64000;
   let recorder = null;
@@ -195,6 +200,7 @@
 
   function setCurtain(on) {
     curtain = on;
+    visuals.showHud = !on;
     applyChrome();
     if (!on) return;
     curtainHint.hidden = false;
@@ -221,7 +227,9 @@
 
   function paintView() {
     let text = "Flat";
-    if (view.enabled && view.auto) text = "Orbit · " + (audio.bpm || 128) + " BPM · 16 beats a turn";
+    const forward = TechnoScenes.isImmersive(baseStyle.scene) || baseStyle.scene === "tunnel";
+    if (view.enabled && view.auto && forward) text = "Camera drifts with the beat";
+    else if (view.enabled && view.auto) text = "Orbit · " + (audio.bpm || 128) + " BPM · 16 beats a turn";
     else if (view.enabled) text = "Drag to look around";
     else if (visuals.bandsOn) text = "Bands · a clap lights the stars, a whistle draws the waves";
     if (text === viewNoteText) return;
@@ -277,6 +285,7 @@
   });
 
   const drawModeBtn = document.getElementById("draw-mode");
+  const drawGraphBtn = document.getElementById("draw-graph");
   const drawForm = document.getElementById("draw-form");
   const drawAi = document.getElementById("draw-ai");
   const drawText = document.getElementById("draw-text");
@@ -288,10 +297,67 @@
     drawSizeOut.textContent = drawSize.value + "%";
   });
   let drawToken = 0;
+  const localFlux = window.webkit?.messageHandlers?.localFlux;
+  const fluxConsole = document.getElementById("flux-console");
+  const fluxLog = document.getElementById("flux-log");
+  const fluxCancel = document.getElementById("draw-ai-cancel");
+  let fluxDrawing = false;
+  let fluxCancelling = false;
+  let fluxTimer;
+  let studioFluxMessage = "";
+
+  function paintFluxLog(log) {
+    const follow = fluxLog.scrollHeight - fluxLog.scrollTop - fluxLog.clientHeight < 20;
+    const content = [log, studioFluxMessage].filter(Boolean).join("\n")
+      || "FLUX output will appear here when a local job starts.";
+    if (fluxLog.textContent === content) return;
+    fluxLog.textContent = content;
+    if (follow) fluxLog.scrollTop = fluxLog.scrollHeight;
+  }
+
+  async function refreshFluxConsole() {
+    if (!localFlux) return;
+    try {
+      const { log, action, seconds } = await localFlux.postMessage({ action: "console" });
+      paintFluxLog(log);
+      if (!fluxDrawing || fluxCancelling || action !== "draw") return;
+      const steps = [...log.matchAll(/\b([0-4])\s*\/\s*4\s*\[/g)];
+      const step = steps.at(-1)?.[1];
+      const phase = log.includes("handing the PNG to Studio") ? "Preparing the image"
+        : step === "4" ? "Decoding the final image"
+        : step != null ? "Denoising · " + step + " of 4 steps complete"
+        : "Loading weights and encoding the prompt";
+      drawNote.textContent = phase + " · " + seconds + "s";
+    } catch (error) {
+      paintFluxLog(error.message);
+    }
+  }
+
+  if (localFlux) {
+    fluxConsole.hidden = false;
+    fluxConsole.addEventListener("toggle", () => {
+      if (fluxConsole.open) void refreshFluxConsole();
+    });
+    fluxCancel.addEventListener("click", async () => {
+      fluxCancelling = true;
+      fluxCancel.disabled = true;
+      drawNote.textContent = "Stopping FLUX…";
+      try {
+        await localFlux.postMessage({ action: "cancel" });
+      } catch (error) {
+        drawNote.textContent = error.message;
+        fluxCancelling = false;
+        fluxCancel.disabled = false;
+      }
+    });
+  }
+
 
   function showDrawing(canvas, photo = false) {
     visuals.setDrawing(canvas, photo);
     drawModeBtn.disabled = false;
+    drawGraphBtn.hidden = !visuals.drawnGraph;
+    drawGraphBtn.setAttribute("aria-pressed", String(visuals.drawnGraphOn));
     setDrawingVisible(true);
     if (!audio.buffer && !audio.listening) {
       openPane.overlay = false;
@@ -303,7 +369,14 @@
     visuals.drawnOn = visible;
     drawModeBtn.setAttribute("aria-pressed", String(visible));
     drawModeBtn.textContent = visible ? "Hide drawing" : "Show drawing";
+    drawGraphBtn.disabled = !visible;
   }
+
+  drawGraphBtn.addEventListener("click", () => {
+    visuals.drawnGraphOn = !visuals.drawnGraphOn;
+    drawGraphBtn.setAttribute("aria-pressed", String(visuals.drawnGraphOn));
+    drawNote.textContent = visuals.drawnGraphOn ? "Geometry follows the FLUX image." : "Preset geometry is visible.";
+  });
 
   drawModeBtn.addEventListener("click", function () {
     if (visuals.drawnOn) drawToken++;
@@ -325,47 +398,85 @@
 
   drawAi.addEventListener("click", async function () {
     const token = ++drawToken;
-    const text = drawText.value;
     drawAi.disabled = true;
+    fluxDrawing = true;
+    fluxCancelling = false;
+    studioFluxMessage = "";
+    if (localFlux) {
+      fluxCancel.hidden = false;
+      fluxCancel.disabled = false;
+      fluxTimer = setInterval(() => {
+        if (token === drawToken) void refreshFluxConsole();
+      }, 750);
+    }
     try {
-      const canvas = await TechnoDraw.generate(text, function (status) {
+      const result = await TechnoDraw.generate(drawText.value, function (status) {
         if (token === drawToken) drawNote.textContent = status;
       });
       if (token !== drawToken) return;
-      showDrawing(canvas, true);
-      drawNote.textContent = "FLUX drawing visible.";
+      if (result) showDrawing(result.canvas, true);
+      studioFluxMessage = result ? (result.soft ? "FLUX drawing visible with softened edges." : "FLUX drawing visible.") : "FLUX drawing cancelled.";
+      if (result && visuals.drawnGraphOn) studioFluxMessage += " Image geometry is on.";
+      drawNote.textContent = studioFluxMessage;
     } catch (error) {
       if (token !== drawToken) return;
-      console.warn("FLUX drawing unavailable:", error);
+      studioFluxMessage = error.message;
       drawNote.textContent = error.message;
+      if (localFlux) fluxConsole.open = true;
     } finally {
+      clearInterval(fluxTimer);
+      fluxDrawing = false;
+      fluxCancel.hidden = true;
       drawAi.disabled = false;
+      if (localFlux) void refreshFluxConsole();
     }
   });
 
-  const localFlux = window.webkit?.messageHandlers?.localFlux;
   if (localFlux) {
     const setup = document.getElementById("draw-ai-setup");
     drawAi.disabled = true;
-    localFlux.postMessage({ action: "status" }).then(({ ready }) => {
+    let settingUp = false;
+    let attemptedSetup = false;
+    let statusTimer;
+
+    function paintFluxStatus({ ready, busy, resumeOnOpen, detail }) {
       drawAi.disabled = !ready;
       setup.hidden = ready;
-      if (!ready) drawNote.textContent = "Set up FLUX once to download any missing model files (up to about 9 GB).";
-    }).catch(error => {
-      setup.hidden = false;
-      drawNote.textContent = error.message;
-    });
+      setup.disabled = settingUp || busy;
+      setup.textContent = busy ? "FLUX setup running" : "Resume FLUX setup";
+      if (detail) drawNote.textContent = detail;
+      if (fluxConsole.open) void refreshFluxConsole();
+      if (busy) statusTimer = setTimeout(refreshFluxStatus, 2000);
+      else if (resumeOnOpen && !attemptedSetup) setup.click();
+    }
+
+    async function refreshFluxStatus() {
+      clearTimeout(statusTimer);
+      try {
+        paintFluxStatus(await localFlux.postMessage({ action: "status" }));
+      } catch (error) {
+        setup.hidden = false;
+        setup.disabled = settingUp;
+        drawNote.textContent = error.message;
+      }
+    }
+
+    refreshFluxStatus();
     setup.addEventListener("click", async function () {
+      attemptedSetup = true;
+      settingUp = true;
       setup.disabled = true;
-      drawNote.textContent = "Finishing the one-time FLUX setup. Keep Techno Visuals open while it runs.";
+      drawNote.textContent = "Preparing the FLUX download…";
+      statusTimer = setTimeout(refreshFluxStatus, 500);
       try {
         await localFlux.postMessage({ action: "setup" });
-        drawAi.disabled = false;
-        setup.hidden = true;
-        drawNote.textContent = "FLUX is ready. The saved model will be reused on future launches.";
+        paintFluxStatus({ ready: true, busy: false, detail: "FLUX is ready. Drawing uses the saved model on this Mac." });
       } catch (error) {
+        setup.textContent = "Resume FLUX setup";
         drawNote.textContent = error.message;
       } finally {
+        clearTimeout(statusTimer);
+        settingUp = false;
         setup.disabled = false;
       }
     });
@@ -408,10 +519,15 @@
 
   function applyStyle(result) {
     baseStyle = result.style;
+    if (visuals.bandsOn && TechnoScenes.isImmersive(baseStyle.scene)) {
+      visuals.bandsOn = false;
+      bandsBtn.setAttribute("aria-pressed", "false");
+    }
     if (result.style.id === "custom") selectTransitionMode("off");
     appliedKey = "";
     syncShapeKnobs();
     paintDrop();
+    paintView();
     styleNote.textContent = result.note;
     styleInput.value = result.style.id === "custom" ? styleInput.value : result.style.name;
     const buttons = presetBox.querySelectorAll("button");
@@ -420,18 +536,31 @@
     }
   }
 
+  const immersiveGallery = document.getElementById("immersive-gallery");
+  const sceneGallery = document.getElementById("scene-gallery");
   for (let i = 0; i < TechnoStyle.presets.length; i++) {
     const preset = TechnoStyle.presets[i];
     const button = document.createElement("button");
     button.type = "button";
-    button.textContent = preset.name;
+    if (preset.scene) {
+      button.className = "scene-preset";
+      const thumbnail = document.createElement("canvas");
+      thumbnail.setAttribute("aria-hidden", "true");
+      TechnoScenes.thumbnail(thumbnail, preset);
+      const label = document.createElement("span");
+      label.textContent = preset.name;
+      button.append(thumbnail, label);
+    } else {
+      button.textContent = preset.name;
+    }
     button.dataset.id = preset.id;
     button.setAttribute("aria-pressed", preset.id === "warehouse" ? "true" : "false");
     button.addEventListener("click", function () {
       styleInput.value = preset.name;
       applyStyle(TechnoStyle.fromText(preset.name));
     });
-    presetBox.appendChild(button);
+    const gallery = TechnoScenes.isImmersive(preset.scene) ? immersiveGallery : sceneGallery;
+    gallery.appendChild(button);
   }
 
   for (let i = 0; i < TechnoStyle.dropModes.length; i++) {
@@ -705,21 +834,21 @@
 
   function recordingMime() {
     if (!window.MediaRecorder || !MediaRecorder.isTypeSupported) return "";
-    const types = ["video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm", "video/mp4"];
+    const webm = ["video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm"];
+    const types = recordingExport ? ["video/mp4", ...webm] : [...webm, "video/mp4"];
     for (let i = 0; i < types.length; i++) {
       if (MediaRecorder.isTypeSupported(types[i])) return types[i];
     }
     return "";
   }
 
-  function saveRecording(blob) {
+  function recordingName(blob) {
     const stamp = new Date();
     function pad(n) {
       return (n < 10 ? "0" : "") + n;
     }
     const ext = blob.type.indexOf("mp4") >= 0 ? "mp4" : "webm";
-    const name =
-      "techno-visuals-" +
+    return "techno-visuals-" +
       stamp.getFullYear() +
       pad(stamp.getMonth() + 1) +
       pad(stamp.getDate()) +
@@ -729,6 +858,9 @@
       pad(stamp.getSeconds()) +
       "." +
       ext;
+  }
+
+  function saveBrowserRecording(blob, name) {
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
@@ -739,20 +871,82 @@
     }, 4000);
   }
 
+  function recordingStatus(message) {
+    recordStatus.textContent = message;
+    recordStatus.hidden = !message;
+  }
+
+  function readRecordingChunk(blob) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const url = reader.result;
+        const separator = url.lastIndexOf(",");
+        if (separator < 0 || separator === url.length - 1) {
+          reject(new Error("A section of the recording could not be encoded."));
+          return;
+        }
+        resolve(url.slice(separator + 1));
+      };
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  async function exportRecording() {
+    if (!pendingTake || recordSaving) return;
+    const { blob, name } = pendingTake;
+    recordSaving = true;
+    paintRecording();
+    recordingStatus("Choose where to save this recording.");
+    let opened = false;
+    try {
+      const result = await recordingExport.postMessage({ action: "begin", name, size: blob.size });
+      if (result.cancelled) {
+        recordingStatus("Save cancelled. The recording is still available.");
+        return;
+      }
+      opened = true;
+      recordingStatus("Saving " + formatBytes(blob.size) + "…");
+      const chunkSize = 384 * 1024;
+      for (let offset = 0; offset < blob.size; offset += chunkSize) {
+        // An untyped slice keeps the recording's codec list out of the data URL.
+        const data = await readRecordingChunk(blob.slice(offset, offset + chunkSize));
+        await recordingExport.postMessage({ action: "append", data });
+      }
+      const { path } = await recordingExport.postMessage({ action: "finish" });
+      pendingTake = null;
+      recordingStatus("Saved to " + path);
+    } catch (error) {
+      if (opened) await recordingExport.postMessage({ action: "abort" }).catch(() => {});
+      recordingStatus("Could not save. " + error.message + " The recording is still available.");
+    } finally {
+      recordSaving = false;
+      paintRecording();
+    }
+  }
+
+  recordDiscard.addEventListener("click", () => {
+    pendingTake = null;
+    recordingStatus("");
+    paintRecording();
+  });
+
   function paintRecording() {
-    const on = recorder && recorder.state === "recording";
-    recordBtn.textContent = on ? "Stop and save" : "Record";
-    recordBtn.setAttribute("aria-pressed", on ? "true" : "false");
-    recordStatus.hidden = !on;
+    const on = recorder?.state === "recording";
+    recordBtn.textContent = on ? "Stop and save" : recordSaving ? "Saving…" : pendingTake ? "Save recording" : "Record";
+    recordBtn.disabled = recordStarting || recordSaving || (!!recorder && !on);
+    recordBtn.setAttribute("aria-pressed", String(on));
+    recordDiscard.hidden = !pendingTake || recordSaving;
     if (!on) return;
     const seconds = (performance.now() - recordStarted) / 1000;
     const cap = (seconds * (VIDEO_BPS + AUDIO_BPS)) / 8;
-    recordStatus.textContent = "Recording " + formatTime(seconds) + " · up to " + formatBytes(cap);
+    recordingStatus("Recording " + formatTime(seconds) + " · up to " + formatBytes(cap));
   }
 
   function finishRecording() {
     const chunks = recordChunks;
-    const mime = (recorder && recorder.mimeType) || "video/webm";
+    const mime = chunks.find(chunk => chunk.type)?.type || recorder?.mimeType || "video/webm";
     recordChunks = [];
     recorder = null;
     if (recordPicture) {
@@ -763,15 +957,23 @@
     audio.closeCapture();
     paintRecording();
     if (!chunks.length) {
-      errorEl.textContent = "The recording was empty.";
+      recordingStatus("The recording was empty.");
       return;
     }
-    saveRecording(new Blob(chunks, { type: mime }));
+    const blob = new Blob(chunks, { type: mime });
+    const name = recordingName(blob);
+    if (recordingExport) {
+      pendingTake = { blob, name };
+      void exportRecording();
+    } else {
+      saveBrowserRecording(blob, name);
+      recordingStatus("");
+    }
   }
 
   function startRecording() {
     if (!window.MediaRecorder || !canvas.captureStream) {
-      errorEl.textContent = "This browser cannot save a recording.";
+      recordingStatus("This browser cannot save a recording.");
       return Promise.resolve();
     }
     return audio.ensureContext().then(function () {
@@ -806,18 +1008,35 @@
     });
   }
 
-  recordBtn.addEventListener("click", function () {
+  recordBtn.addEventListener("click", async function () {
     errorEl.textContent = "";
-    if (recorder && recorder.state === "recording") {
+    if (recorder?.state === "recording") {
       recorder.stop();
+      paintRecording();
       return;
     }
-    startRecording().catch(function () {
+    if (recorder || recordStarting || recordSaving) return;
+    if (pendingTake) {
+      await exportRecording();
+      return;
+    }
+    recordStarting = true;
+    recordingStatus("");
+    paintRecording();
+    try {
+      await startRecording();
+    } catch {
+      if (recordPicture) {
+        for (const track of recordPicture.getTracks()) track.stop();
+        recordPicture = null;
+      }
       audio.closeCapture();
       recorder = null;
+      recordingStatus("The recording could not start.");
+    } finally {
+      recordStarting = false;
       paintRecording();
-      errorEl.textContent = "The recording could not start.";
-    });
+    }
   });
 
   function loadFile(file) {
@@ -1055,6 +1274,7 @@
           preview: preview.toDataURL("image/jpeg", 0.86),
           drawing,
           drawingPhoto: visuals.drawnPhoto,
+          drawingGraph: !!visuals.artworkGraph(),
           drawingSize: visuals.drawingSize,
         });
       } catch (error) {
@@ -1097,13 +1317,19 @@
     };
   }
 
+  let lastVisualFrame = 0;
+
   function frame(now) {
     const dt = Math.max(0, Math.min(0.05, (now - last) / 1000));
     last = now;
     if (audio.playing || audio.listening) audio.sample(dt);
     else audio.decay(dt);
     paintDrop();
-    visuals.frame(audio, dt);
+    if (!fluxDrawing || now - lastVisualFrame >= 30) {
+      const visualDt = fluxDrawing ? Math.max(0, Math.min(0.05, (now - lastVisualFrame) / 1000)) : dt;
+      visuals.frame(audio, visualDt);
+      lastVisualFrame = now;
+    }
     if (audio.listening) {
       const level = audio.inputLevel || 0;
       micLevel.style.width = Math.round(level * 100) + "%";

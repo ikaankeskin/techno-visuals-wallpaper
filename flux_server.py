@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from urllib.parse import urlsplit
 
 PROJECT_DIR = Path(__file__).resolve().parent
@@ -110,29 +111,67 @@ def missing_weights(model):
     return [name for name in required if not (model / name).is_file() or (model / name).stat().st_size == 0]
 
 
-def generate_image(generator, model, prompt):
+class DrawingCancelled(ValueError):
+    pass
+
+
+def stop_process(process):
+    if process.poll() is not None:
+        return
+    process.terminate()
+    try:
+        process.wait(timeout=3)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
+
+
+def generate_image(generator, model, prompt, cancel_file=None):
     if missing_weights(model):
         raise ValueError("The model download is incomplete.")
     with tempfile.TemporaryDirectory(prefix="techno-flux-") as temp:
         output = Path(temp) / "drawing.png"
+        if cancel_file is not None and cancel_file.exists():
+            raise DrawingCancelled("FLUX drawing cancelled.")
+        print(f"Using saved model: {model}", flush=True)
+        print("Loading weights and encoding prompt · 512 × 512 · 4 steps · low-memory mode", flush=True)
         command = [
             str(generator),
             "--model", str(model), "--base-model", "flux2-klein-4b",
             "--steps", "4", "--guidance", "1.0",
-            "--width", "768", "--height", "768",
+            "--width", "512", "--height", "512", "--low-ram",
             "--seed", str(secrets.randbelow(2**31)),
             "--output", str(output),
             f"--prompt={prompt}",
         ]
-        result = subprocess.run(
-            command, timeout=240, check=False,
-            env={**os.environ, "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"},
-        )
-        if result.returncode or not output.is_file():
-            raise ValueError(f"MFLUX exited with status {result.returncode}")
+        deadline = time.monotonic() + 240
+        with subprocess.Popen(
+            command, stdin=subprocess.DEVNULL,
+            env={**os.environ, "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1", "PYTHONUNBUFFERED": "1"},
+        ) as process:
+            while True:
+                if cancel_file is not None and cancel_file.exists():
+                    stop_process(process)
+                    raise DrawingCancelled("FLUX drawing cancelled.")
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    stop_process(process)
+                    raise subprocess.TimeoutExpired("MFLUX", 240)
+                try:
+                    exit_code = process.wait(timeout=min(0.35, remaining))
+                    break
+                except subprocess.TimeoutExpired:
+                    pass
+        if cancel_file is not None and cancel_file.exists():
+            raise DrawingCancelled("FLUX drawing cancelled.")
+        if exit_code != 0:
+            raise ValueError(f"MFLUX exited with status {exit_code}. See the FLUX console for the underlying error.")
+        if not output.is_file():
+            raise ValueError("MFLUX finished without saving an image. See the FLUX console.")
         image = output.read_bytes()
         if not image.startswith(PNG_SIGNATURE):
-            raise ValueError("MFLUX did not return a PNG")
+            raise ValueError("MFLUX did not return a PNG.")
+        print("Image saved · handing the PNG to Studio", flush=True)
         return image
 
 
@@ -140,6 +179,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--generator", type=Path)
     parser.add_argument("--model", type=Path, required=True)
+    parser.add_argument("--cancel-file", type=Path)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check-model", action="store_true")
     mode.add_argument("--draw", type=Path, metavar="OUTPUT")
@@ -156,8 +196,12 @@ def main():
         if not 0 < len(prompt) <= 750:
             parser.error("A valid drawing prompt is required.")
         try:
-            args.draw.write_bytes(generate_image(args.generator, args.model, prompt))
-        except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+            args.draw.write_bytes(generate_image(args.generator, args.model, prompt, args.cancel_file))
+        except DrawingCancelled as error:
+            parser.exit(130, str(error) + "\n")
+        except subprocess.TimeoutExpired:
+            parser.exit(1, "FLUX reached the 4-minute limit. See the FLUX console for the last completed stage.\n")
+        except (OSError, ValueError) as error:
             parser.exit(1, str(error) + "\n")
         return
 

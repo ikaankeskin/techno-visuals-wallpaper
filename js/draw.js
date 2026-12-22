@@ -10,8 +10,8 @@ const TechnoDraw = (function () {
 
   function cutout(image) {
     const source = document.createElement("canvas");
-    const width = source.width = image.width;
-    const height = source.height = image.height;
+    const width = source.width = image.naturalWidth;
+    const height = source.height = image.naturalHeight;
     const ctx = source.getContext("2d");
     ctx.drawImage(image, 0, 0);
     const pixels = ctx.getImageData(0, 0, width, height);
@@ -44,7 +44,7 @@ const TechnoDraw = (function () {
       }
     }
     if (floor > 100 || lit < width * height * 0.008 || lit > width * height * 0.70) {
-      throw new Error("FLUX returned an unclear silhouette. Try a single object with a strong rim light.");
+      return { canvas: softEdges(image), soft: true };
     }
     ctx.putImageData(pixels, 0, 0);
 
@@ -55,6 +55,27 @@ const TechnoDraw = (function () {
     const scale = (canvas.width * 0.76) / Math.max(cropWidth, cropHeight);
     canvas.getContext("2d").drawImage(source, (canvas.width - cropWidth * scale) / 2 - left * scale,
       (canvas.height - cropHeight * scale) / 2 - top * scale, width * scale, height * scale);
+    return { canvas, soft: false };
+  }
+
+  function softEdges(image) {
+    const canvas = document.createElement("canvas");
+    const size = canvas.width = canvas.height = 768;
+    const ctx = canvas.getContext("2d");
+    const scale = size * 0.80 / Math.max(image.naturalWidth, image.naturalHeight);
+    const width = image.naturalWidth * scale;
+    const height = image.naturalHeight * scale;
+    const x = (size - width) / 2;
+    const y = (size - height) / 2;
+    ctx.drawImage(image, x, y, width, height);
+    ctx.globalCompositeOperation = "destination-in";
+    ctx.translate(size / 2, size / 2);
+    ctx.scale(width / 2, height / 2);
+    const edge = ctx.createRadialGradient(0, 0, 0.62, 0, 0, 1);
+    edge.addColorStop(0, "#fff");
+    edge.addColorStop(1, "transparent");
+    ctx.fillStyle = edge;
+    ctx.fillRect(-1, -1, 2, 2);
     return canvas;
   }
 
@@ -62,9 +83,11 @@ const TechnoDraw = (function () {
     const native = window.webkit?.messageHandlers?.localFlux;
     if (native) {
       onStatus("FLUX is drawing from the saved model on this Mac.");
-      const { png } = await native.postMessage({ action: "draw", prompt: shapePrompt(text) });
-      const bytes = Uint8Array.from(atob(png), byte => byte.charCodeAt(0));
-      return styleImage(new Blob([bytes], { type: "image/png" }));
+      const { png, cancelled } = await native.postMessage({ action: "draw", prompt: shapePrompt(text) });
+      if (cancelled) return null;
+      if (!png) throw new Error("FLUX finished without an image. Open the FLUX console for details.");
+      onStatus("Decoding the generated image…");
+      return styleImage("data:image/png;base64," + png, onStatus);
     }
     if (location.port !== "8766" || !["localhost", "127.0.0.1"].includes(location.hostname)) {
       throw new Error("Start the local FLUX server with bash start-flux.sh --setup, then open http://127.0.0.1:8766/.");
@@ -89,16 +112,23 @@ const TechnoDraw = (function () {
       throw new Error("FLUX did not return a PNG. Check the local server terminal.");
     }
 
-    return styleImage(await response.blob());
+    const url = URL.createObjectURL(await response.blob());
+    try {
+      return await styleImage(url, onStatus);
+    } finally {
+      URL.revokeObjectURL(url);
+    }
   }
 
-  async function styleImage(blob) {
-    const image = await createImageBitmap(blob);
-    try {
-      return cutout(image);
-    } finally {
-      image.close();
-    }
+  async function styleImage(url, onStatus) {
+    const image = await new Promise((resolve, reject) => {
+      const source = new Image();
+      source.onload = () => resolve(source);
+      source.onerror = () => reject(new Error("FLUX saved an image, but Studio could not decode it."));
+      source.src = url;
+    });
+    onStatus("Preparing the drawing for the visualiser…");
+    return cutout(image);
   }
 
   return { generate };

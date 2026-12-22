@@ -16,6 +16,10 @@ Install **Techno Visuals.saver** for your user account. On macOS Tahoe, select i
 
 ## Controls
 
+The Studio gallery adds three **Immersive** scenes. **Vault Run** moves through an angular corridor, **Black Aperture** sends kick waves through a glowing iris, and **Aurora Canopy** hangs rippling curtains of light across the viewport. Choose **3D** for depth and camera motion or stay in Flat. Choose **Hide interface** or press **H** for a clean view.
+
+The gallery also previews six other scenes. **Pressure Tunnel**, **Copper Current**, and **Ion Field** use a twisting corridor, wave ribbons, and a particle spiral. **Phase Rotor** spins metal-like vanes, **Seismic Grid** sends waves through a wireframe landscape, and **Prism Relay** drives three linked arms of expanding triangles. All six reuse the original wireframes and kick shocks. Bass opens the geometry, loud bass adds extra expansion, and treble transients throw sparks. Each scene works in Flat and 3D and can be saved with **Apply to Wallpaper**. **Bands** shows the frequency-band view.
+
 - Drop an audio file anywhere on the page, or use **Choose a track**.
 - **Play** / **Pause**, or the space bar.
 - Drag the timeline, or type a time such as `1:30` or `90.5` and press Enter, to jump to that moment.
@@ -31,8 +35,8 @@ Install **Techno Visuals.saver** for your user account. On macOS Tahoe, select i
 - **3D** draws a hollow frame in the centre. Choose an ellipsoid, bevelled block, torus, flower, star, or 20-sided die. The nearest edges are brighter, and the back edges remain visible through the open centre. Thin ribbons, curves, and points respond to mids and highs around it. **Morph**, in Shapes, gently blends from one frame to the next every beat, or every 2, 4, 8, or 16 beats. Off keeps the Low shape. Each shape sits outside the one inside it, with a gap, and moves outward when that inner shape grows. Drag to orbit the camera. **Zoom**, from 0.45× to 3.2×, moves it closer or further: use the slider, the mouse wheel, or a trackpad scroll or pinch. 1.0× is the normal distance. **Orbit** turns it once every 16 beats at the detected tempo (128 until a kick pattern locks it). **3D** again returns to the flat picture. Meters and the spectrogram stay on the screen.
 - **Draw** creates a transparent geometric form in the current template colours. Try **torus**, **crystal**, **tunnel**, **sphere**, or **rosette**. It works offline in Flat, Bands, and 3D. **Draw size** defaults to 55% and the form expands slightly on kicks and bass. Use **FLUX Draw** for prompt-generated artwork on an Apple Silicon Mac.
 - **Shapes** opens knobs for the picture. Turn Low through ellipse, block, ring, flower, star, and die. Turn Mid through ribbon, polygon, orbit, spiro, and pendulum. Turn High through ticks, rain, shards, and sunflower. **Morph** is the 3D centre: Off, or a change every 1, 2, 4, 8, or 16 beats. Drag a knob up or down, or focus it and use the arrow keys. A style template moves the shape knobs to match.
-- **Record** saves the picture and the sound that is driving it, the microphone or the track, as one file on this machine. The picture is capped at 250 KB per second and the voice at 8 KB per second, about 15 MB per minute. A dark picture usually lands under that cap. Press **Stop and save** to download it. Nothing is uploaded.
-- **Hide** on a window closes that window and leaves its toggle, named Welcome, Transport, Timeline, or Studio. **Hide interface** clears every window and those toggles. Press **H** to bring the interface back. Escape does the same while it is hidden.
+- **Record** saves the picture and the sound that is driving it, the microphone or the track, as one file on this machine. The picture is capped at 250 KB per second and the voice at 8 KB per second, about 15 MB per minute. A dark picture usually lands under that cap. Press **Stop and save** to choose a location in the Mac app. Studio opens the save dialog in Downloads and shows the saved file path afterward. In a browser, **Stop and save** downloads the recording. Nothing is uploaded.
+- **Hide** on a window closes that window and leaves its toggle, named Welcome, Transport, Timeline, or Studio. **Hide interface** clears every window, the meters, and the spectrogram. Press **H** to bring the interface back. Escape does the same while it is hidden.
 
 MP3, WAV, FLAC, OGG, and M4A work in current Chrome, Firefox, and Safari.
 
@@ -42,13 +46,17 @@ MP3, WAV, FLAC, OGG, and M4A work in current Chrome, Firefox, and Safari.
 
 ## FLUX Draw on Mac
 
-In the macOS app, choose **Open Studio → Set up FLUX** if the setup button is shown. It installs missing runtime dependencies and resumes missing model files in the fixed model directory. Once it finishes, **FLUX Draw** runs offline from the app, with no Terminal server to start. The weights remain in `~/Models/FLUX.2-klein-4B-MLX/8bit` across launches and app upgrades.
+In the macOS app, open **Studio → Resume FLUX setup**. Studio displays the amount saved while setup runs. If the download is interrupted, the next attempt picks up from the saved bytes. Once Studio reports FLUX is ready, **FLUX Draw** works offline directly in the app.
 
-From this project folder, run `bash start-flux.sh --setup` in Terminal. This uses uv to install MFLUX 0.24.0 and downloads the 8-bit FLUX.2 Klein 4B weights (about 8.6 GB) into `~/Models/FLUX.2-klein-4B-MLX/8bit`. The command starts the server at [127.0.0.1:8766](http://127.0.0.1:8766/). Open it in your browser, enter a subject and use **FLUX Draw**. Try “a twisted chrome turbine with a sharp rim light”.
+Setup installs MFLUX 0.24.0 only if its runtime is missing. It saves the 8-bit FLUX.2 Klein 4B checkpoint (8.6 GB) in a fixed model directory and verifies the SHA-256 of downloaded weight shards. The default location is `~/Models/FLUX.2-klein-4B-MLX/8bit`. A Mac build can point at an existing folder using `TECHNO_PACKAGE_MODEL_DIR` during packaging.
 
-For later sessions, run `bash start-flux.sh`. Each drawing loads the saved model from disk and runs in offline mode. The same weights work from other copies of this project. Use `TECHNO_MODEL_DIR` to point at another model folder that contains an `8bit` subdirectory.
+For the browser Studio, run `bash start-flux.sh --setup` and open [127.0.0.1:8766](http://127.0.0.1:8766/). Use `bash start-flux.sh` on later sessions, or `bash start-flux.sh --status` to check setup. Both versions share the same model lookup. Use `TECHNO_MODEL_DIR` for a different model folder containing an `8bit` subdirectory.
 
-The browser uses the generated PNG as a cutout, keeps its metallic highlights, and blends in the template colours. Generation takes place on the Mac.
+FLUX Draw makes a 512 × 512 image in four steps using MFLUX’s low-memory mode. The **FLUX console** under Draw shows the selected model folder, generation progress, memory reported by MFLUX, and errors. Use **Cancel FLUX** to stop a drawing and release its generator. The macOS app keeps the latest generation log at `~/Library/Logs/Techno Visuals/FLUX.log`.
+
+**Image geometry** is on by default for a new FLUX drawing. It traces the image silhouette and its larger openings. Kicks send waves outward from the outline, midrange animates the openings, and treble adds small accents around the edge. Toggle **Image geometry** to return to the selected preset. **Apply to Wallpaper** saves the drawing and its geometry setting together.
+
+Studio displays the generated PNG as a cutout, keeps its metallic highlights, and blends in the template colours. If the silhouette is difficult to isolate, Studio shows the image with softened edges. Generation takes place on the Mac.
 
 ## What the picture uses
 
